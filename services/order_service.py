@@ -12,7 +12,7 @@ from datetime import datetime
 from config import SEASON_DATES
 from services.dates import pick_default_date
 from services.payment_service import refresh_payment_status
-from services.price_service import snapshot_all_bouquets, snapshot_prices
+from services.price_service import snapshot_all_bouquets
 from services.route_service import remove_from_route
 from services.stock_service import check_availability, reserve, release
 

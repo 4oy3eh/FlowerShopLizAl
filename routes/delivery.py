@@ -526,7 +526,7 @@ def _record_cash(db, order_id: int) -> None:
     try:
         amount = float((request.form.get('amount') or '0').replace(',', '.'))
     except ValueError:
-        raise ValueError('Неверная сумма')
+        raise ValueError('Неверная сумма') from None
     if amount > 0:
         payment_type = request.form.get('payment_type', 'cash')
         record_payment(db, order_id, amount, payment_type, received_by='курьер')

@@ -10,7 +10,7 @@ Endpoints:
     POST /inventory/varieties/<id>/update  — save variety changes
 """
 
-from flask import Blueprint, abort, make_response, render_template, request, redirect, url_for
+from flask import Blueprint, abort, make_response, render_template, request, url_for
 
 from config import DELIVERY_DATES, TIME_SLOTS
 from database.db import get_db

@@ -76,7 +76,7 @@ def _parse_price(raw: str) -> float:
     try:
         price = float(raw.replace(',', '.'))
     except (ValueError, AttributeError):
-        raise ValueError('Неверный формат цены')
+        raise ValueError('Неверный формат цены') from None
     if price < 0:
         raise ValueError('Цена не может быть отрицательной')
     return price

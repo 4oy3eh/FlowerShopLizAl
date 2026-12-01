@@ -153,11 +153,17 @@ def create_app() -> Flask:
     from routes.inventory import inventory_bp
     app.register_blueprint(inventory_bp)
 
-    from routes.orders import orders_bp; app.register_blueprint(orders_bp)
-    from routes.payments import payments_bp; app.register_blueprint(payments_bp)
-    from routes.pricing import pricing_bp; app.register_blueprint(pricing_bp)
-    from routes.assembly import assembly_bp; app.register_blueprint(assembly_bp)
-    from routes.geo import geo_bp; app.register_blueprint(geo_bp)
+    from routes.orders import orders_bp
+
+    app.register_blueprint(orders_bp)
+    from routes.payments import payments_bp
+    app.register_blueprint(payments_bp)
+    from routes.pricing import pricing_bp
+    app.register_blueprint(pricing_bp)
+    from routes.assembly import assembly_bp
+    app.register_blueprint(assembly_bp)
+    from routes.geo import geo_bp
+    app.register_blueprint(geo_bp)
     from routes.delivery import delivery_bp, courier_bp
     app.register_blueprint(delivery_bp)
     app.register_blueprint(courier_bp)

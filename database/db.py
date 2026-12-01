@@ -89,7 +89,7 @@ def run_migrations() -> None:
     orders_cols = {row[1] for row in db.execute('PRAGMA table_info(orders)')}
     if 'delivery_date' not in orders_cols:
         db.execute(
-            f"ALTER TABLE orders "
+            "ALTER TABLE orders "
             "ADD COLUMN delivery_date TEXT NOT NULL DEFAULT '2025-03-08'"
         )
 
