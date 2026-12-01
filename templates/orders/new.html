@@ -170,14 +170,18 @@
         {# Delivery address — hidden when Pickup is selected #}
         <div id="delivery-fields">
           <label class="block text-sm text-gray-600 mb-1.5">Адрес доставки</label>
-          <textarea
-            name="delivery_address"
+          <div>
+<textarea
+            name="delivery_address" data-geo autocomplete="off"
             rows="2"
-            placeholder="Улица, дом, кв."
+            placeholder="Начните вводить улицу — выберите из списка, затем кв./подъезд"
             class="w-full rounded-xl border border-gray-300 text-lg px-4 py-3
                    bg-white focus:outline-none focus:ring-2 focus:ring-pink-400
                    resize-none"
           ></textarea>
+<input type="hidden" name="delivery_lat" data-geo-lat value="">
+<input type="hidden" name="delivery_lng" data-geo-lng value="">
+</div>
         </div>
       </div>{# /delivery #}
 

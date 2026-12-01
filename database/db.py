@@ -81,6 +81,7 @@ def run_migrations() -> None:
     - Add ``wrapping_type`` (TEXT, default 'other') to ``wrapping_options``
     - Deactivate old wrapping options; insert new ones with correct types
     - Insert 'Выбор флориста' ribbon colour if absent
+    - Add ``lat`` / ``lng`` (REAL) to ``orders`` for route optimisation
     """
     db = get_db()
 
@@ -179,6 +180,12 @@ def run_migrations() -> None:
         db.execute(
             'ALTER TABLE order_items ADD COLUMN bouquet_id INTEGER REFERENCES order_bouquets(id)'
         )
+
+    # --- orders.lat / orders.lng (geocoded delivery point) ---
+    orders_cols = {row[1] for row in db.execute('PRAGMA table_info(orders)')}
+    for col in ('lat', 'lng'):
+        if col not in orders_cols:
+            db.execute(f'ALTER TABLE orders ADD COLUMN {col} REAL')
 
     # --- 'Выбор флориста' ribbon colour ---
     has_florist_ribbon = db.execute(

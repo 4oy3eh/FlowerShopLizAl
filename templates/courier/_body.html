@@ -1,0 +1,62 @@
+{#
+  Courier checklist body — swapped as a whole after every tap.
+  Context: route, route_id, pending, finished, next_id, total,
+           delivered_count, links, error (optional).
+#}
+<div class="space-y-3">
+
+  {% if error %}
+  <div class="px-4 py-2.5 rounded-xl text-sm font-medium bg-red-50 text-red-700 border border-red-200">
+    {{ error }}
+  </div>
+  {% endif %}
+
+  {# ── Progress + overview links ── #}
+  <div class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+    <div class="flex justify-between text-sm text-gray-500 mb-1">
+      <span>Доставлено</span>
+      <span class="font-bold text-gray-800">{{ delivered_count }} / {{ total }}</span>
+    </div>
+    <div class="h-2.5 bg-gray-100 rounded-full overflow-hidden">
+      {% if total %}
+      <div class="h-full bg-green-500 rounded-full transition-all"
+           style="width: {{ (delivered_count / total * 100)|round|int }}%"></div>
+      {% endif %}
+    </div>
+
+    {% if pending and links %}
+    <div class="flex gap-2 mt-3">
+      {% for link in links %}
+      <a href="{{ link }}" target="_blank" rel="noopener"
+         class="flex-1 text-center py-2 rounded-xl bg-blue-50 text-blue-700 text-sm font-semibold">
+        🗺 Весь маршрут{% if links|length > 1 %} {{ loop.index }}/{{ links|length }}{% endif %}
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if total and not pending %}
+    <div class="mt-3 text-center text-green-600 font-bold">🎉 Все заказы доставлены!</div>
+    {% endif %}
+  </div>
+
+  {# ── Pending stops, next one expanded ── #}
+  {% for stop in pending %}
+    {% set is_next = stop['id'] == next_id %}
+    {% include 'courier/_stop.html' %}
+  {% endfor %}
+
+  {# ── Finished stops, collapsed ── #}
+  {% if finished %}
+  <div class="pt-2">
+    <h2 class="text-xs font-semibold text-gray-400 uppercase tracking-wide px-1 mb-1">Готово</h2>
+    {% for stop in finished %}
+    <div class="flex items-center gap-2 px-3 py-2 text-sm text-gray-400">
+      <span class="text-green-600 font-black">✓</span>
+      <span class="line-through truncate">{{ stop['delivery_address'] }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+</div>

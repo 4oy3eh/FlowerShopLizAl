@@ -80,11 +80,15 @@
 
       <div id="delivery-fields" class="{{ 'hidden' if order['is_pickup'] else '' }}">
         <label class="block text-sm text-gray-600 mb-1.5">Адрес доставки</label>
-        <textarea name="delivery_address" rows="2"
-                  placeholder="Улица, дом, кв."
+        <div>
+<textarea name="delivery_address" data-geo autocomplete="off" data-geo-picked="{{ order['delivery_address'] if order['lat'] is not none else '' }}" rows="2"
+                  placeholder="Начните вводить улицу — выберите из списка, затем кв./подъезд"
                   class="w-full rounded-xl border border-gray-300 text-base px-4 py-3
                          bg-white focus:outline-none focus:ring-2 focus:ring-pink-400
                          resize-none">{{ order['delivery_address'] or '' }}</textarea>
+<input type="hidden" name="delivery_lat" data-geo-lat value="{{ order['lat'] if order['lat'] is not none else '' }}">
+<input type="hidden" name="delivery_lng" data-geo-lng value="{{ order['lng'] if order['lng'] is not none else '' }}">
+</div>
       </div>
     </div>
 

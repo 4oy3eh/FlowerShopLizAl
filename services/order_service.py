@@ -11,7 +11,9 @@ from datetime import datetime
 
 from config import SEASON_DATES
 from services.dates import pick_default_date
+from services.payment_service import refresh_payment_status
 from services.price_service import snapshot_all_bouquets, snapshot_prices
+from services.route_service import remove_from_route
 from services.stock_service import check_availability, reserve, release
 
 _PHONE_RE = re.compile(r'^\+380\d{9}$')
@@ -114,6 +116,103 @@ def _parse_items(variety_ids: list, quantities: list) -> list:
     if not pairs:            # V2 / V5
         raise ValueError('Добавьте хотя бы один сорт цветов')
     return pairs
+
+
+def parse_coords(data: dict) -> tuple[float | None, float | None]:
+    """Read the coordinates picked in the address autocomplete, if any.
+
+    Args:
+        data: Form data with optional ``delivery_lat`` / ``delivery_lng``.
+
+    Returns:
+        ``(lat, lng)`` floats, or ``(None, None)`` when absent or invalid.
+    """
+    try:
+        lat = float(data.get('delivery_lat') or '')
+        lng = float(data.get('delivery_lng') or '')
+    except ValueError:
+        return None, None
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        return None, None
+    return lat, lng
+
+
+def resolve_coords(old: dict, address: str | None, data: dict) -> tuple:
+    """Decide which coordinates an edited order should keep.
+
+    Freshly picked coordinates win; otherwise the old ones survive only if
+    the address text did not change.
+
+    Args:
+        old: Current order row (needs ``delivery_address``, ``lat``, ``lng``).
+        address: New address text.
+        data: Form data (see :func:`parse_coords`).
+
+    Returns:
+        ``(lat, lng)`` tuple, possibly ``(None, None)``.
+    """
+    lat, lng = parse_coords(data)
+    if lat is not None:
+        return lat, lng
+    if address == old['delivery_address']:
+        return old['lat'], old['lng']
+    return None, None
+
+
+def detach_if_trip_changed(db, old: dict, new: dict) -> bool:
+    """Take an edited order off its trip when where/when it goes changed.
+
+    Bug from the field: an order whose address, date, slot or pickup flag was
+    edited stayed on the old route with a stale map link.
+
+    Args:
+        db: Active SQLite connection (no commit — caller owns the transaction).
+        old: Order row before the edit (needs ``id`` and ``route_id``).
+        new: New values for ``delivery_address``, ``delivery_date``,
+            ``desired_time`` and ``is_pickup`` (missing keys = unchanged).
+
+    Returns:
+        ``True`` if the order was removed from its route.
+    """
+    if old['route_id'] is None:
+        return False
+    changed = any(
+        key in new and (new[key] or None) != (old[key] or None)
+        for key in ('delivery_address', 'delivery_date', 'desired_time', 'is_pickup')
+    )
+    if changed:
+        remove_from_route(db, old['id'], commit=False)
+    return changed
+
+
+def keep_old_flower_prices(prices: dict, old_unit_prices: dict[int, float]) -> dict:
+    """Re-apply the original unit price for varieties already in the order.
+
+    Rule R1: a price is fixed when the order is taken.  Editing an order (e.g.
+    changing the ribbon) must not silently re-price flowers after a price
+    increase; only newly added varieties use the current price.
+
+    Args:
+        prices: Result of :func:`snapshot_all_bouquets` at current prices.
+        old_unit_prices: ``variety_id → unit_price`` from the order before edit.
+
+    Returns:
+        The same dict with item, bouquet and order totals recalculated.
+    """
+    flowers_total = 0.0
+    for bouquet in prices['bouquets']:
+        bouquet_flowers = 0.0
+        for item in bouquet['items']:
+            if item['variety_id'] in old_unit_prices:
+                item['unit_price'] = old_unit_prices[item['variety_id']]
+                item['line_total'] = item['unit_price'] * item['quantity']
+            bouquet_flowers += item['line_total']
+        bouquet['flowers_total'] = bouquet_flowers
+        flowers_total += bouquet_flowers
+    prices['flowers_total'] = flowers_total
+    prices['total_price'] = (flowers_total + prices['wrapping_price']
+                             + prices['note_price'] + prices['delivery_price'])
+    return prices
 
 
 def find_or_create_customer(db, phone: str, name: str) -> int:
@@ -292,7 +391,7 @@ def create_order(db, data: dict) -> int:
                    has_note, note_text,
                    wrapping_id, ribbon_color_id, tissue,
                    flowers_total, wrapping_price, note_price, delivery_price, total_price,
-                   created_by
+                   lat, lng, created_by
                ) VALUES (
                    'TEMP', ?,
                    ?, ?,
@@ -300,7 +399,7 @@ def create_order(db, data: dict) -> int:
                    ?, ?,
                    ?, ?, ?,
                    ?, ?, ?, ?, ?,
-                   'admin'
+                   ?, ?, 'admin'
                )''',
             (
                 customer_id,
@@ -320,6 +419,7 @@ def create_order(db, data: dict) -> int:
                 prices['note_price'],
                 prices['delivery_price'],
                 prices['total_price'],
+                *(parse_coords(data) if delivery_address else (None, None)),
             )
         )
         order_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
@@ -459,71 +559,63 @@ def unmark_assembled(db, order_id: int) -> None:
     db.commit()
 
 
+def _delivery_price_setting(db) -> float:
+    """Current delivery price from ``system_settings``."""
+    setting = db.execute(
+        "SELECT value FROM system_settings WHERE key = 'delivery_price'"
+    ).fetchone()
+    return float(setting['value']) if setting else 0.0
+
+
 def update_recipient(db, order_id: int, data: dict) -> None:
     """Update recipient info and delivery type for an existing order.
+
+    The delivery charge is only recalculated when the delivery type actually
+    changes (rule R1), the payment status follows the new total, and the
+    order leaves its route if the address or delivery type changed.
 
     Args:
         db: Active SQLite connection.
         order_id: Primary key of the order to update.
-        data: Dict with optional keys: ``recipient_name``, ``recipient_phone``,
-            ``delivery_address``, ``is_pickup``.
-            When ``is_pickup`` is present the delivery price and total are
-            recalculated using the current ``delivery_price`` system setting.
+        data: Dict with ``recipient_name``, ``recipient_phone``,
+            ``delivery_address``, optional ``is_pickup`` and optional
+            ``delivery_lat`` / ``delivery_lng``.
 
     Raises:
         ValueError: If order is not found or phone format is invalid.
     """
-    row = db.execute(
-        'SELECT id, is_pickup, flowers_total, wrapping_price, note_price FROM orders WHERE id = ?',
-        (order_id,)
-    ).fetchone()
-    if row is None:
+    old = db.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+    if old is None:
         raise ValueError('Заказ не найден')
 
-    recipient_name = (data.get('recipient_name') or '').strip()
-
     raw_phone = (data.get('recipient_phone') or '').strip()
-    if raw_phone:
-        recipient_phone = _validate_phone(raw_phone, 'телефона получателя')
-    else:
-        recipient_phone = ''
+    recipient_phone = _validate_phone(raw_phone, 'телефона получателя') if raw_phone else ''
+    is_pickup = (data['is_pickup'] in ('1', True, 1)) if 'is_pickup' in data else bool(old['is_pickup'])
+    delivery_address = None if is_pickup else ((data.get('delivery_address') or '').strip() or None)
+    lat, lng = resolve_coords(old, delivery_address, data)
 
-    delivery_address = (data.get('delivery_address') or '').strip() or None
+    delivery_price = old['delivery_price']
+    if is_pickup != bool(old['is_pickup']):
+        delivery_price = 0.0 if is_pickup else _delivery_price_setting(db)
+    total_price = old['flowers_total'] + old['wrapping_price'] + old['note_price'] + delivery_price
 
-    # Handle delivery type change
-    if 'is_pickup' in data:
-        is_pickup = data['is_pickup'] in ('1', True, 1)
-        if is_pickup:
-            delivery_price = 0.0
-        else:
-            setting = db.execute(
-                "SELECT value FROM system_settings WHERE key = 'delivery_price'"
-            ).fetchone()
-            delivery_price = float(setting['value']) if setting else 0.0
-        total_price = (
-            float(row['flowers_total'])
-            + float(row['wrapping_price'])
-            + float(row['note_price'])
-            + delivery_price
-        )
+    try:
+        detach_if_trip_changed(db, old, {'delivery_address': delivery_address,
+                                         'is_pickup': 1 if is_pickup else 0})
         db.execute(
             """UPDATE orders
                   SET recipient_name = ?, recipient_phone = ?, delivery_address = ?,
                       is_pickup = ?, delivery_price = ?, total_price = ?,
-                      updated_at = datetime('now')
+                      lat = ?, lng = ?, updated_at = datetime('now')
                 WHERE id = ?""",
-            (recipient_name, recipient_phone, delivery_address,
-             1 if is_pickup else 0, delivery_price, total_price, order_id)
+            ((data.get('recipient_name') or '').strip(), recipient_phone, delivery_address,
+             1 if is_pickup else 0, delivery_price, total_price, lat, lng, order_id),
         )
-    else:
-        db.execute(
-            """UPDATE orders
-                  SET recipient_name = ?, recipient_phone = ?, delivery_address = ?,
-                      updated_at = datetime('now')
-                WHERE id = ?""",
-            (recipient_name, recipient_phone, delivery_address, order_id)
-        )
-    db.commit()
+        refresh_payment_status(db, order_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def cancel_order(db, order_id: int) -> None:
@@ -551,21 +643,13 @@ def cancel_order(db, order_id: int) -> None:
         raise ValueError('Нельзя отменить заказ после передачи курьеру')
 
     try:
+        # Leave the route first so remaining stops are renumbered without gaps
+        remove_from_route(db, order_id, commit=False)
         db.execute(
-            "UPDATE orders"
-            " SET order_status = 'cancelled', route_id = NULL, route_order = NULL,"
-            "     updated_at = datetime('now')"
+            "UPDATE orders SET order_status = 'cancelled', updated_at = datetime('now')"
             " WHERE id = ?",
             (order_id,)
         )
-        # Remove from route if the order was assigned to one
-        if row['route_id'] is not None:
-            db.execute(
-                "UPDATE delivery_routes"
-                " SET total_orders = MAX(0, total_orders - 1)"
-                " WHERE id = ?",
-                (row['route_id'],)
-            )
         release(db, order_id)
         db.commit()
     except Exception:
@@ -577,8 +661,10 @@ def update_order(db, order_id: int, data: dict) -> None:
     """Full update of an order: bouquets, items, delivery info, dates.
 
     Allowed only for orders in CANCEL_ALLOWED statuses.  Releases old stock
-    reservations, re-validates, re-prices at current rates, replaces all
-    bouquet/item rows, and re-reserves new stock — all in one transaction.
+    reservations, re-validates, replaces all bouquet/item rows, and
+    re-reserves new stock — all in one transaction.  Varieties that were
+    already in the order keep their original unit price (rule R1), and the
+    order leaves its route if its address, date, slot or pickup flag changed.
 
     Args:
         db: Active SQLite connection.
@@ -590,9 +676,7 @@ def update_order(db, order_id: int, data: dict) -> None:
     """
     _TISSUE_VALUES = {'florist', 'none', 'white', 'cream', 'black', 'pink'}
 
-    row = db.execute(
-        'SELECT order_status, customer_id FROM orders WHERE id = ?', (order_id,)
-    ).fetchone()
+    row = db.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
     if row is None:
         raise ValueError('Заказ не найден')
     if row['order_status'] not in CANCEL_ALLOWED:
@@ -609,7 +693,8 @@ def update_order(db, order_id: int, data: dict) -> None:
     else:
         recipient_phone = ''
 
-    delivery_address = (data.get('delivery_address') or '').strip() or None
+    delivery_address = None if is_pickup else ((data.get('delivery_address') or '').strip() or None)
+    lat, lng = resolve_coords(row, delivery_address, data)
     delivery_date = (data.get('delivery_date') or pick_default_date(SEASON_DATES)).strip()
     desired_time = (data.get('desired_time') or '').strip() or None
 
@@ -668,7 +753,19 @@ def update_order(db, order_id: int, data: dict) -> None:
         for vid, qty in b['variety_id_qty_pairs']:
             qty_by_variety[vid] = qty_by_variety.get(vid, 0) + qty
 
+    old_unit_prices = {
+        r['variety_id']: r['unit_price'] for r in db.execute(
+            'SELECT variety_id, unit_price FROM order_items WHERE order_id = ?', (order_id,)
+        ).fetchall()
+    }
+
     try:
+        # 0. Leave the route if where/when the order goes has changed
+        detach_if_trip_changed(db, row, {
+            'delivery_address': delivery_address, 'delivery_date': delivery_date,
+            'desired_time': desired_time, 'is_pickup': 1 if is_pickup else 0,
+        })
+
         # 1. Release old stock BEFORE deleting items (release reads order_items)
         release(db, order_id)
 
@@ -688,7 +785,7 @@ def update_order(db, order_id: int, data: dict) -> None:
                     f'Недостаточно «{name}»: запрошено {total_qty}, доступно {avail} шт.'
                 )
 
-        # 4. Price snapshot at current rates
+        # 4. Price snapshot: current rates for new items, original for old ones
         bouquets_for_pricing = [
             {
                 'variety_id_qty_pairs': b['variety_id_qty_pairs'],
@@ -699,6 +796,9 @@ def update_order(db, order_id: int, data: dict) -> None:
             for b in parsed_bouquets
         ]
         prices = snapshot_all_bouquets(db, bouquets_for_pricing, is_pickup)
+        if is_pickup == bool(row['is_pickup']):
+            prices['delivery_price'] = row['delivery_price']
+        prices = keep_old_flower_prices(prices, old_unit_prices)
         first  = parsed_bouquets[0]
 
         # 5. Update orders row
@@ -712,6 +812,7 @@ def update_order(db, order_id: int, data: dict) -> None:
                       wrapping_id = ?, ribbon_color_id = ?, tissue = ?,
                       flowers_total = ?, wrapping_price = ?, note_price = ?,
                       delivery_price = ?, total_price = ?,
+                      lat = ?, lng = ?,
                       updated_at = datetime('now')
                 WHERE id = ?""",
             (
@@ -723,6 +824,7 @@ def update_order(db, order_id: int, data: dict) -> None:
                 first['wrapping_id'], first['ribbon_color_id'], first['tissue'],
                 prices['flowers_total'], prices['wrapping_price'],
                 prices['note_price'], prices['delivery_price'], prices['total_price'],
+                lat, lng,
                 order_id,
             )
         )
@@ -762,6 +864,7 @@ def update_order(db, order_id: int, data: dict) -> None:
         for vid, total_qty in qty_by_variety.items():
             reserve(db, vid, total_qty)
 
+        refresh_payment_status(db, order_id)
         db.commit()
 
     except Exception:

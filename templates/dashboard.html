@@ -18,13 +18,13 @@
       </div>
 
       <div class="bg-white rounded-2xl p-4 shadow-sm border
-                  {% if stats.orders_assembling > 0 %}border-green-200 bg-green-50{% else %}border-gray-100{% endif %}">
+                  {% if stats.orders_ready > 0 %}border-green-200 bg-green-50{% else %}border-gray-100{% endif %}">
         <div class="text-3xl font-bold
-                    {% if stats.orders_assembling > 0 %}text-green-600{% else %}text-gray-900{% endif %}">
-          {{ stats.orders_assembling }}
+                    {% if stats.orders_ready > 0 %}text-green-600{% else %}text-gray-900{% endif %}">
+          {{ stats.orders_ready }}
         </div>
         <div class="text-sm mt-1
-                    {% if stats.orders_assembling > 0 %}text-green-600{% else %}text-gray-500{% endif %}">
+                    {% if stats.orders_ready > 0 %}text-green-600{% else %}text-gray-500{% endif %}">
           Собрано
         </div>
       </div>

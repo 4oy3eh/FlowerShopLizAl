@@ -157,6 +157,7 @@ def create_app() -> Flask:
     from routes.payments import payments_bp; app.register_blueprint(payments_bp)
     from routes.pricing import pricing_bp; app.register_blueprint(pricing_bp)
     from routes.assembly import assembly_bp; app.register_blueprint(assembly_bp)
+    from routes.geo import geo_bp; app.register_blueprint(geo_bp)
     from routes.delivery import delivery_bp, courier_bp
     app.register_blueprint(delivery_bp)
     app.register_blueprint(courier_bp)
@@ -192,7 +193,7 @@ def create_app() -> Flask:
         orders_total = db.execute(
             "SELECT COUNT(*) FROM orders WHERE order_status != 'cancelled'"
         ).fetchone()[0]
-        orders_assembling = db.execute(
+        orders_ready = db.execute(
             "SELECT COUNT(*) FROM orders WHERE order_status = 'ready'"
         ).fetchone()[0]
         orders_delivering = db.execute(
@@ -212,10 +213,10 @@ def create_app() -> Flask:
             "SELECT COALESCE(SUM(paid_amount), 0) FROM orders"
             " WHERE order_status != 'cancelled'"
         ).fetchone()[0]
+        # Overpaid orders must not reduce what others still owe
         revenue_pending = db.execute(
-            "SELECT COALESCE(SUM(total_price - paid_amount), 0) FROM orders"
+            "SELECT COALESCE(SUM(MAX(total_price - paid_amount, 0)), 0) FROM orders"
             " WHERE order_status != 'cancelled'"
-            "   AND payment_status != 'paid'"
         ).fetchone()[0]
 
         # --- Attention: unpaid / partially paid orders ---
@@ -270,7 +271,7 @@ def create_app() -> Flask:
 
         stats = {
             'orders_total': orders_total,
-            'orders_assembling': orders_assembling,
+            'orders_ready': orders_ready,
             'orders_delivering': orders_delivering,
             'orders_delivered': orders_delivered,
             'revenue_expected': revenue_expected,

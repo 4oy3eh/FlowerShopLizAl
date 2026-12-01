@@ -257,6 +257,8 @@ def create_order_route():
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
         'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
@@ -543,9 +545,15 @@ def update_order_recipient(order_id):
         'recipient_name':   request.form.get('recipient_name', '').strip(),
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'is_pickup':        request.form.get('is_pickup', '0'),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
     }
-    next_url = request.form.get('next') or f'/orders/{order_id}'
+    # The recipients page has no pickup toggle — absent means "unchanged"
+    if 'is_pickup' in request.form:
+        data['is_pickup'] = request.form['is_pickup']
+    next_url = request.form.get('next') or ''
+    if not next_url.startswith('/') or next_url.startswith('//'):
+        next_url = f'/orders/{order_id}'  # only local redirects
     try:
         update_recipient(get_db(), order_id, data)
         flash('Получатель сохранён', 'success')
@@ -864,6 +872,8 @@ def update_order_route(order_id):
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
         'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
