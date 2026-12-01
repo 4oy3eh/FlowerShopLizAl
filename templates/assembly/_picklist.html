@@ -1,0 +1,33 @@
+{#
+  Pick list + progress for the assembly board.
+  Context: board (see services.assembly_service.load_board), oob (bool).
+#}
+<div id="pick-list" {% if oob %}hx-swap-oob="true"{% endif %}
+     class="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+  <div class="flex items-center justify-between mb-2">
+    <h2 class="text-xs font-semibold text-gray-400 uppercase tracking-wide">
+      Взять со склада
+    </h2>
+    <span class="text-xs font-medium text-gray-500">
+      собрано {{ board.done_count }} / {{ board.done_count + board.todo_count }}
+    </span>
+  </div>
+
+  {% if board.pick_list %}
+  <div class="grid grid-cols-2 gap-x-4 gap-y-1">
+    {% for name, qty in board.pick_list %}
+    <div class="flex justify-between text-sm">
+      <span class="text-gray-700 truncate">{{ name }}</span>
+      <span class="font-bold text-gray-900">{{ qty }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="mt-2 pt-2 border-t border-gray-100 text-sm font-semibold text-gray-800">
+    Всего: {{ board.pick_list | sum(attribute=1) }} шт.
+  </div>
+  {% elif board.done_count %}
+  <div class="text-sm text-green-700 font-medium">🎉 Всё собрано</div>
+  {% else %}
+  <div class="text-sm text-gray-400">Нет заказов на эту дату</div>
+  {% endif %}
+</div>

@@ -21,16 +21,43 @@ _INSTAGRAM_RE = re.compile(r'^@[\w.]{1,30}$')
 # Order status machine
 # ---------------------------------------------------------------------------
 
+# Real-world flow is short: an order is taken, assembled, then delivered.
+# 'confirmed' / 'assembling' are legacy states kept for old rows — they are
+# treated exactly like 'new'.  'ready' → 'delivering' happens automatically
+# when the courier starts a route (see route_service).
+ASSEMBLE_FROM = {'new', 'confirmed', 'assembling'}
+
 STATUS_FLOW = {
-    'new':        'confirmed',
-    'confirmed':  'assembling',
+    'new':        'ready',
+    'confirmed':  'ready',
     'assembling': 'ready',
-    'ready':      'delivering',
+    'ready':      'delivered',
     'delivering': 'delivered',
     'delivered':  'done',
 }
 
 CANCEL_ALLOWED = {'new', 'confirmed', 'assembling', 'ready'}
+
+
+def next_action_label(status: str, is_pickup: bool) -> str | None:
+    """Return the label of the single "next step" button for an order.
+
+    Args:
+        status: Current ``order_status``.
+        is_pickup: Whether the customer collects the order themselves.
+
+    Returns:
+        Button label, or ``None`` when no manual step is available.
+    """
+    if status in ASSEMBLE_FROM:
+        return 'Собран ✓'
+    if status == 'ready':
+        return 'Выдан клиенту ✓' if is_pickup else 'Доставлен (без маршрута)'
+    if status == 'delivering':
+        return 'Доставлен ✓'
+    if status == 'delivered':
+        return 'Завершить'
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +405,58 @@ def advance_status(db, order_id: int) -> str:
     )
     db.commit()
     return nxt
+
+
+def mark_assembled(db, order_id: int) -> None:
+    """Mark an order as assembled in one tap (any pre-ready status → ``ready``).
+
+    Args:
+        db: Active SQLite connection.
+        order_id: Primary key of the order.
+
+    Raises:
+        ValueError: If the order does not exist or is past the assembly stage.
+    """
+    row = db.execute(
+        'SELECT order_status FROM orders WHERE id = ?', (order_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError('Заказ не найден')
+    if row['order_status'] not in ASSEMBLE_FROM:
+        raise ValueError('Заказ уже собран')
+    db.execute(
+        "UPDATE orders SET order_status = 'ready', updated_at = datetime('now')"
+        " WHERE id = ?",
+        (order_id,),
+    )
+    db.commit()
+
+
+def unmark_assembled(db, order_id: int) -> None:
+    """Undo an accidental "assembled" tap (``ready`` → ``new``).
+
+    Only allowed while the order is not yet assigned to a delivery route.
+
+    Args:
+        db: Active SQLite connection.
+        order_id: Primary key of the order.
+
+    Raises:
+        ValueError: If the order is not ``ready`` or already on a route.
+    """
+    row = db.execute(
+        'SELECT order_status, route_id FROM orders WHERE id = ?', (order_id,)
+    ).fetchone()
+    if row is None or row['order_status'] != 'ready':
+        raise ValueError('Вернуть в сборку можно только готовый заказ')
+    if row['route_id'] is not None:
+        raise ValueError('Заказ уже в маршруте — сначала уберите его из маршрута')
+    db.execute(
+        "UPDATE orders SET order_status = 'new', updated_at = datetime('now')"
+        " WHERE id = ?",
+        (order_id,),
+    )
+    db.commit()
 
 
 def update_recipient(db, order_id: int, data: dict) -> None:

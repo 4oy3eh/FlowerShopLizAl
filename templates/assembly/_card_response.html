@@ -1,0 +1,3 @@
+{# HTMX response after a tap: the updated card + OOB refresh of the pick list. #}
+{% include 'assembly/_card.html' %}
+{% with oob = true %}{% include 'assembly/_picklist.html' %}{% endwith %}

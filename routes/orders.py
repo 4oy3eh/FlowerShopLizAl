@@ -24,10 +24,10 @@ from services.dates import pick_default_date
 from database.db import get_db
 from services.order_service import (
     CANCEL_ALLOWED,
-    STATUS_FLOW,
     advance_status,
     cancel_order,
     create_order,
+    next_action_label,
     update_order,
     update_recipient,
 )
@@ -65,15 +65,6 @@ STATUS_COLORS = {
     'cancelled':  'bg-red-100 text-red-700',
 }
 
-NEXT_STATUS_LABEL = {
-    'new':        'Подтвердить',
-    'confirmed':  'Начать сборку',
-    'assembling': 'Готов',
-    'ready':      'Передать курьеру',
-    'delivering': 'Доставлен',
-    'delivered':  'Завершить',
-}
-
 PAYMENT_LABELS = {
     'unpaid':   'Не оплачен',
     'partial':  'Предоплата',
@@ -101,12 +92,11 @@ def _inject_status_helpers():
     return {
         'STATUS_LABELS':       STATUS_LABELS,
         'STATUS_COLORS':       STATUS_COLORS,
-        'NEXT_STATUS_LABEL':   NEXT_STATUS_LABEL,
+        'next_action_label':   next_action_label,
         'PAYMENT_LABELS':      PAYMENT_LABELS,
         'PAYMENT_COLORS':      PAYMENT_COLORS,
         'PAYMENT_TYPE_LABELS': PAYMENT_TYPE_LABELS,
         'CANCEL_ALLOWED':      CANCEL_ALLOWED,
-        'STATUS_FLOW':         STATUS_FLOW,
     }
 
 

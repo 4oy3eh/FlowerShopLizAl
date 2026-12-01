@@ -38,12 +38,13 @@
 </div>
 
 {# ── Status action buttons ── #}
-{% if order['order_status'] in STATUS_FLOW %}
+{% set next_label = next_action_label(order['order_status'], order['is_pickup']) %}
+{% if next_label %}
   <form action="/orders/{{ order['id'] }}/status" method="post" class="mb-3">
     <button type="submit"
             class="w-full py-3 rounded-2xl bg-pink-600 text-white font-semibold text-base
                    active:bg-pink-700 transition shadow-sm">
-      {{ NEXT_STATUS_LABEL[order['order_status']] }}
+      {{ next_label }}
     </button>
   </form>
 {% endif %}
