@@ -18,13 +18,13 @@
       </div>
 
       <div class="bg-white rounded-2xl p-4 shadow-sm border
-                  {% if stats.orders_assembling > 0 %}border-green-200 bg-green-50{% else %}border-gray-100{% endif %}">
+                  {% if stats.orders_ready > 0 %}border-green-200 bg-green-50{% else %}border-gray-100{% endif %}">
         <div class="text-3xl font-bold
-                    {% if stats.orders_assembling > 0 %}text-green-600{% else %}text-gray-900{% endif %}">
-          {{ stats.orders_assembling }}
+                    {% if stats.orders_ready > 0 %}text-green-600{% else %}text-gray-900{% endif %}">
+          {{ stats.orders_ready }}
         </div>
         <div class="text-sm mt-1
-                    {% if stats.orders_assembling > 0 %}text-green-600{% else %}text-gray-500{% endif %}">
+                    {% if stats.orders_ready > 0 %}text-green-600{% else %}text-gray-500{% endif %}">
           Собрано
         </div>
       </div>
@@ -59,7 +59,7 @@
       {% if d.orders > 0 %}
       <div class="flex items-center justify-between px-4 py-2.5
                   border-b border-gray-50 last:border-0">
-        <span class="text-sm font-semibold text-gray-700">{{ d.label }} марта</span>
+        <span class="text-sm font-semibold text-gray-700">{{ d.value|ru_date }}</span>
         <div class="flex items-center gap-4 text-sm">
           <span class="text-gray-400">{{ d.orders }} зак.</span>
           <span class="font-semibold text-gray-800 w-16 text-right">{{ d.stems }} шт.</span>
@@ -256,7 +256,7 @@
   {# ── Footer ────────────────────────────────────────────────────── #}
   <div class="text-center py-6 text-gray-400">
     <div class="text-3xl mb-1">🌷</div>
-    <div class="text-xs">FlowerShop LizAl · г. Измаил · 8 марта</div>
+    <div class="text-xs">FlowerShop LizAl · г. Измаил</div>
   </div>
 
 </div>

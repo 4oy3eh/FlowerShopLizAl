@@ -1,0 +1,101 @@
+{#
+  One order on the assembly board.
+  Context: card (see services.assembly_service.build_card), TISSUE_LABELS,
+           error (optional message).
+#}
+<div id="asm-card-{{ card.id }}"
+     class="rounded-2xl border shadow-sm overflow-hidden transition
+            {% if card.is_assembled %}bg-green-50 border-green-200{% else %}bg-white border-gray-100{% endif %}">
+
+  {% if card.is_assembled %}
+  {# ── Compact "done" state: tells the florist where to put the bouquet ── #}
+  <div class="flex items-center gap-3 px-4 py-3">
+    <div class="shrink-0 w-11 h-11 rounded-full bg-green-200 text-green-800
+                flex items-center justify-center text-lg font-black">
+      {{ card.short_number }}
+    </div>
+    <div class="flex-1 min-w-0">
+      <div class="text-sm font-semibold text-green-800">
+        ✓ Собран · {{ card.stems }} шт.
+      </div>
+      <div class="text-xs text-green-700 truncate">
+        → в стопку «{{ card.pile_label }}»
+        {% if card.route_number %} · маршрут #{{ card.route_number }}{% endif %}
+      </div>
+    </div>
+    {% if card.order_status == 'ready' and not card.route_id %}
+    <button hx-post="/assembly/{{ card.id }}/undo"
+            hx-target="#asm-card-{{ card.id }}" hx-swap="outerHTML"
+            class="shrink-0 text-xs text-gray-500 px-2 py-1 rounded-lg active:bg-green-100">
+      ↩ Вернуть
+    </button>
+    {% endif %}
+  </div>
+
+  {% else %}
+  {# ── Full "to do" state: everything needed to assemble, nothing else ── #}
+  <div class="flex items-start gap-3 px-4 pt-4">
+    <div class="shrink-0 w-12 h-12 rounded-full bg-pink-50 text-pink-600
+                flex items-center justify-center text-xl font-black">
+      {{ card.short_number }}
+    </div>
+    <div class="flex-1 min-w-0">
+      <div class="text-xs text-gray-400">
+        #{{ card.order_number }} · {{ card.recipient_name or 'без имени' }}
+      </div>
+      <div class="text-sm font-semibold text-gray-700">
+        {{ card.stems }} шт.{% if card.bouquets|length > 1 %} · {{ card.bouquets|length }} букета{% endif %}
+      </div>
+    </div>
+    <a href="/orders/{{ card.id }}" class="shrink-0 text-xs text-gray-400 px-1">Заказ →</a>
+  </div>
+
+  <div class="px-4 pb-4 pt-2 space-y-3">
+    {% for b in card.bouquets %}
+    <div class="{% if card.bouquets|length > 1 %}border-l-4 border-pink-200 pl-3{% endif %}">
+      {% if card.bouquets|length > 1 %}
+      <div class="text-xs font-semibold text-pink-600 mb-1">Букет {{ loop.index }}</div>
+      {% endif %}
+
+      <ul class="space-y-0.5 mb-1.5">
+        {% for item in b['items'] %}
+        <li class="flex items-baseline gap-2 text-lg">
+          <span class="font-black text-gray-900 w-10 text-right">{{ item['quantity'] }}×</span>
+          <span class="text-gray-800">{{ item['variety_name'] }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+
+      <div class="flex flex-wrap gap-1.5 text-xs">
+        <span class="px-2 py-1 rounded-lg bg-gray-100 text-gray-700">
+          🎁 {{ b['wrapping_name'] if b['wrapping_name'] and b['wrapping_name'] != 'Выбор флориста' else 'упаковка любая' }}
+        </span>
+        <span class="px-2 py-1 rounded-lg bg-gray-100 text-gray-700">
+          🎀 {{ b['ribbon_name'] if b['ribbon_name'] and b['ribbon_name'] != 'Выбор флориста' else 'лента любая' }}
+        </span>
+        <span class="px-2 py-1 rounded-lg bg-gray-100 text-gray-700">
+          🌸 тишью {{ TISSUE_LABELS.get(b['tissue'] or 'florist', b['tissue']) }}
+        </span>
+      </div>
+
+      {% if b['has_note'] and b['note_text'] %}
+      <div class="mt-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-sm text-gray-800">
+        📝 <span class="whitespace-pre-line">{{ b['note_text'] }}</span>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    <button hx-post="/assembly/{{ card.id }}/done"
+            hx-target="#asm-card-{{ card.id }}" hx-swap="outerHTML"
+            class="w-full py-3.5 rounded-2xl bg-green-600 text-white text-lg font-black
+                   shadow-sm active:bg-green-700 transition">
+      Собран ✓
+    </button>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="px-4 pb-3 text-xs text-red-600">{{ error }}</div>
+  {% endif %}
+</div>

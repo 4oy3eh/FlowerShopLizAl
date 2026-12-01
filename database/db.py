@@ -16,7 +16,6 @@ import sqlite3
 
 from flask import g, current_app
 
-from config import DEFAULT_DELIVERY_DATE
 
 
 def get_db() -> sqlite3.Connection:
@@ -82,6 +81,7 @@ def run_migrations() -> None:
     - Add ``wrapping_type`` (TEXT, default 'other') to ``wrapping_options``
     - Deactivate old wrapping options; insert new ones with correct types
     - Insert 'Выбор флориста' ribbon colour if absent
+    - Add ``lat`` / ``lng`` (REAL) to ``orders`` for route optimisation
     """
     db = get_db()
 
@@ -89,8 +89,8 @@ def run_migrations() -> None:
     orders_cols = {row[1] for row in db.execute('PRAGMA table_info(orders)')}
     if 'delivery_date' not in orders_cols:
         db.execute(
-            f"ALTER TABLE orders "
-            f"ADD COLUMN delivery_date TEXT NOT NULL DEFAULT '{DEFAULT_DELIVERY_DATE}'"
+            "ALTER TABLE orders "
+            "ADD COLUMN delivery_date TEXT NOT NULL DEFAULT '2025-03-08'"
         )
 
     # --- delivery_routes.delivery_date ---
@@ -180,6 +180,12 @@ def run_migrations() -> None:
         db.execute(
             'ALTER TABLE order_items ADD COLUMN bouquet_id INTEGER REFERENCES order_bouquets(id)'
         )
+
+    # --- orders.lat / orders.lng (geocoded delivery point) ---
+    orders_cols = {row[1] for row in db.execute('PRAGMA table_info(orders)')}
+    for col in ('lat', 'lng'):
+        if col not in orders_cols:
+            db.execute(f'ALTER TABLE orders ADD COLUMN {col} REAL')
 
     # --- 'Выбор флориста' ribbon colour ---
     has_florist_ribbon = db.execute(

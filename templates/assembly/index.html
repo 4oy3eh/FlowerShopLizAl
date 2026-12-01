@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block title %}Сборка — FlowerShop LizAl{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+
+  <h1 class="text-xl font-bold text-gray-900 pt-1">Сборка букетов</h1>
+
+  {# ── Date tabs ── #}
+  <div class="flex gap-1.5 overflow-x-auto pb-1">
+    {% for d in delivery_dates %}
+    <a href="/assembly?date={{ d.value }}"
+       class="shrink-0 px-3.5 py-2 rounded-full text-sm font-semibold transition
+              {% if d.value == delivery_date %}bg-pink-600 text-white{% else %}bg-white border border-gray-200 text-gray-600{% endif %}">
+      {{ d.label }}
+    </a>
+    {% endfor %}
+  </div>
+
+  {% with oob = false %}{% include 'assembly/_picklist.html' %}{% endwith %}
+
+  {# ── Piles: one per time slot + "any time" + pickup ── #}
+  {% for pile in board.piles %}
+  <section class="space-y-2">
+    <div class="flex items-center gap-2 px-1 pt-2">
+      <h2 class="text-base font-bold text-gray-900">🧺 {{ pile.label }}</h2>
+      <span class="text-xs text-gray-400">
+        заказов: {{ pile.cards|length }}
+        {% if pile.todo %}· осталось {{ pile.todo }}{% else %}· готово{% endif %}
+      </span>
+    </div>
+    {% for card in pile.cards %}
+      {% include 'assembly/_card.html' %}
+    {% endfor %}
+  </section>
+  {% endfor %}
+
+</div>
+{% endblock %}

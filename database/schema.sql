@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS orders (
     delivery_date TEXT NOT NULL DEFAULT '2025-03-08',  -- "2025-03-04" … "2025-03-09"
     route_id INTEGER REFERENCES delivery_routes(id),
     route_order INTEGER,
+    lat REAL,                                   -- geocoded delivery point
+    lng REAL,
 
     -- Meta
     created_at TEXT NOT NULL DEFAULT (datetime('now')),

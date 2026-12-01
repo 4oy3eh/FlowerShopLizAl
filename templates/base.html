@@ -77,6 +77,7 @@
   {% set p = request.path %}
   {% set is_orders    = p.startswith('/orders') and not p.startswith('/orders/new') %}
   {% set is_new       = p.startswith('/orders/new') %}
+  {% set is_assembly  = p.startswith('/assembly') %}
   {% set is_inventory = p.startswith('/inventory') %}
   {% set is_routes    = p.startswith('/routes') or p.startswith('/courier') %}
   {% set is_payments  = p.startswith('/payments') %}
@@ -101,6 +102,12 @@
        class="px-4 py-1.5 rounded-md text-sm font-medium transition
               bg-pink-600 text-white hover:bg-pink-700 ml-1">
       + Новый
+    </a>
+
+    <a href="/assembly"
+       class="px-3 py-1.5 rounded-md text-sm font-medium transition
+              {% if is_assembly %}bg-pink-50 text-pink-700{% else %}text-gray-600 hover:bg-gray-100{% endif %}">
+      Сборка
     </a>
 
     <a href="/inventory"
@@ -189,6 +196,21 @@
         </span>
       </a>
 
+      {# Сборка #}
+      <a href="/assembly"
+         class="flex-1 flex flex-col items-center justify-center gap-0.5
+                text-xs transition active:bg-gray-50
+                {% if is_assembly %}text-pink-600{% else %}text-gray-500{% endif %}">
+        <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24"
+             stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22V12"/>
+          <path d="M12 12c0-4 3-7 7-7 0 4-3 7-7 7z"/>
+          <path d="M12 12c0-4-3-7-7-7 0 4 3 7 7 7z"/>
+        </svg>
+        <span>Сборка</span>
+      </a>
+
       {# Склад #}
       <a href="/inventory"
          class="flex-1 flex flex-col items-center justify-center gap-0.5
@@ -235,6 +257,70 @@
 
     </div>
   </nav>
+
+  <script>
+  /* Address autocomplete for every <textarea data-geo>.
+     Picking a suggestion fills the text and the sibling hidden
+     [data-geo-lat]/[data-geo-lng] inputs.  The operator may keep typing
+     (apartment, entrance) — coordinates stay while the picked label is
+     still the start of the text, and are cleared otherwise. */
+  (function () {
+    function attach(field) {
+      const box = field.parentElement;
+      const latEl = box.querySelector('[data-geo-lat]');
+      const lngEl = box.querySelector('[data-geo-lng]');
+      const list = document.createElement('div');
+      list.className = 'hidden absolute z-30 left-0 right-0 mt-1 bg-white border border-gray-200 ' +
+                       'rounded-xl shadow-lg overflow-hidden';
+      box.style.position = 'relative';
+      box.appendChild(list);
+      let picked = field.dataset.geoPicked || '';
+      let timer = null;
+
+      function clearCoordsIfEdited() {
+        if (picked && !field.value.startsWith(picked)) {
+          picked = '';
+          if (latEl) latEl.value = '';
+          if (lngEl) lngEl.value = '';
+        }
+      }
+      function render(items) {
+        list.innerHTML = '';
+        items.forEach(item => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'block w-full text-left px-4 py-2.5 text-sm text-gray-800 hover:bg-pink-50';
+          row.textContent = '📍 ' + item.label;
+          row.addEventListener('mousedown', e => {
+            e.preventDefault();
+            picked = item.label;
+            field.value = item.label + ', ';
+            if (latEl) latEl.value = item.lat;
+            if (lngEl) lngEl.value = item.lng;
+            list.classList.add('hidden');
+            field.focus();
+          });
+          list.appendChild(row);
+        });
+        list.classList.toggle('hidden', items.length === 0);
+      }
+      field.addEventListener('input', () => {
+        clearCoordsIfEdited();
+        clearTimeout(timer);
+        const q = field.value.trim();
+        if (picked || q.length < 3) { list.classList.add('hidden'); return; }
+        timer = setTimeout(() => {
+          fetch('/geo/suggest?q=' + encodeURIComponent(q))
+            .then(r => r.ok ? r.json() : [])
+            .then(render)
+            .catch(() => render([]));
+        }, 350);
+      });
+      field.addEventListener('blur', () => setTimeout(() => list.classList.add('hidden'), 150));
+    }
+    document.querySelectorAll('textarea[data-geo]').forEach(attach);
+  })();
+  </script>
 
   {% block scripts %}{% endblock %}
 </body>

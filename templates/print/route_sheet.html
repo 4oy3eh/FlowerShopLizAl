@@ -122,7 +122,7 @@
       </div>
       <div class="meta">
         {% if route['delivery_date'] %}
-          Дата: {{ route['delivery_date'].split('-')[2] | int }} марта
+          Дата: {{ route['delivery_date']|ru_date }}
         {% else %}
           Дата: {{ route['created_at'][:10] }}
         {% endif %}

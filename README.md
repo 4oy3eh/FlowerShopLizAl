@@ -1,227 +1,172 @@
-# FlowerShop 🌷
+# 🌷 FlowerShop LizAl
 
-> Seasonal tulip sales management system for March 8th in Izmail, Ukraine.
-> Built in **2 hours**. Yes, hours. Put your Jira ticket down.
+**Operations system for a seasonal flower business: orders, stock, batch assembly, optimised courier routes and payments, on a phone.**
 
-> **Russian version / Русская версия:** [README_RU.md](README_RU.md)
+[![CI](https://github.com/4oy3eh/FlowerShopLizAl/actions/workflows/ci.yml/badge.svg)](https://github.com/4oy3eh/FlowerShopLizAl/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask)
+![SQLite](https://img.shields.io/badge/SQLite-single%20file-003B57?logo=sqlite)
+![HTMX](https://img.shields.io/badge/HTMX-mobile--first-3366CC)
 
----
+> Russian version: [README_RU.md](README_RU.md)
 
-## What is this?
-
-A web app to manage tulip orders, stock, courier routes, and payments for a
-one-day flower sale.
-
-**No microservices. No Docker. No Kubernetes. No GraphQL. No TypeScript.
-No React. No Redux. No Webpack. No CI/CD pipeline. No test coverage badge.
-No SonarQube. No architectural review. No sprint planning. No standup.**
-
-Just Python, SQLite, and a prayer.
-
-It worked perfectly. The tulips were delivered. Everyone got paid.
+<p align="center">
+  <img src="docs/screenshots/assembly.png" width="240" alt="Batch assembly board">
+  &nbsp;
+  <img src="docs/screenshots/planner.png" width="240" alt="Trip planner">
+  &nbsp;
+  <img src="docs/screenshots/courier.png" width="240" alt="Courier checklist">
+</p>
 
 ---
 
-## Stack
+## Used in production
 
-| Component | Technology | Why not use X? |
-|-----------|-----------|----------------|
-| Backend | Python / Flask | Because we're not solving distributed consensus here |
-| Database | SQLite (one file) | ACID, zero config, fits on a USB stick |
-| Frontend | HTMX + Tailwind CDN | Because `npm install` takes longer than this whole project |
-| Sharing | ngrok | Because setting up a VPS for 4 users is a personality disorder |
+A small tulip business in Izmail, Ukraine sells flowers for International Women's Day (8 March).
+Four people ran the whole season from their phones with this app:
 
----
+| | |
+|---|---|
+| 🌷 Stems sold | **1,600** (sold out) |
+| 🧾 Orders | **120** |
+| 💶 Revenue | **≈ €800** |
+| 📦 Operations | **2 days** (7–8 March), deliveries on 1 day |
+| 🚗 Courier trips | **≈ 8** |
 
-## Requirements
+The 2027 season adds Valentine's Day (13–14 Feb) to 8 March.
 
-| What | Version |
-|------|---------|
-| Python | 3.11+ |
-| ngrok | any (free account) |
-| OS | Windows / macOS / Linux |
-| Brain cells | ≥ 3 |
+## The problem
 
----
+Before the app, everything ran on paper and chat messages. That meant:
 
-## Setup
+- **Overselling.** Nobody knew how many stems of each variety were still free.
+- **Price confusion.** Prices change during the season, so the price a customer was quoted got lost.
+- **Slow assembly.** Florists had to work out what each bouquet needed: varieties, wrapping, ribbon, the text of the card.
+- **Wasted driving.** The courier got a list of addresses with no order to them, and the remaining balance was collected in cash nobody recorded.
 
-### 1. Install dependencies
+## What it does
+
+| Role | Feature |
+|---|---|
+| **Operator** | Takes an order in under a minute on a phone: several bouquets per order, wrapping, ribbon, note card, time slot. Address **autocomplete** returns real coordinates. Stock is checked and reserved in the same transaction. |
+| **Florist** | **Batch assembly board.** Orders for a day are grouped into piles (one per time slot, "any time", pickup). A pick list shows the total stems per variety. Each order has **one "Assembled ✓" tap**. |
+| **Dispatcher** | Ticks the ready orders for a trip. Stops are **ordered automatically** (road travel times, without breaking promised time slots). Stops can be reordered or removed by hand. |
+| **Courier** | **Checklist:** next stop on top, one-tap navigation, call button, and the remaining balance recorded as a payment (cash or transfer) at the door. The route and order statuses update themselves. |
+| **Owner** | Dashboard: revenue received and outstanding, unpaid orders, low stock, stems per day. |
+
+## Iterating on field feedback (v2)
+
+After the first season I collected the problems the team actually hit and fixed them:
+
+| Feedback from the field | Change |
+|---|---|
+| "Clicking *Next → Next → Next* for every order is a conveyor belt, not how we work." | Replaced the step-by-step status pipeline with the **batch assembly board** and one tap per order. |
+| "The driver needs a checklist in a sensible order." | Built a **slot-aware route optimiser** and a mobile **courier checklist**. |
+| Google Maps links broke on trips with more than ~10 stops. | Long trips are split into **overlapping ≤9-point legs**, plus per-stop navigation. |
+| Orders with no time slot never appeared in any route. | "Any time" orders are **inserted wherever they're cheapest** on the way. |
+| The balance collected at the door was never recorded. | The courier records the **payment in the same tap** as "delivered". |
+| Editing an order re-priced it at the current, higher price. | Edits **keep the original unit prices**; only newly added varieties use the current price. |
+| An edited address left the order on a stale route. | Changing the address, date, slot or pickup flag **takes the order off its route**. |
+
+## Engineering highlights
+
+- **Price snapshotting.** The price is copied into the order when it's created and never read from the live price list again, so dynamic pricing can't change orders that are already placed.
+- **Transactional stock.** Every write — create, edit, cancel — checks, reserves and releases stock in **one SQLite transaction**. Overselling is impossible by construction.
+- **Payment ledger.** Money is never written straight into an order. Every payment is a row in `payment_log`, and the order's status is derived from those rows.
+- **Route optimiser** ([`services/route_optimizer.py`](services/route_optimizer.py)): a TSP variant with ordered time windows, written as pure functions and tested against brute force on small inputs.
+  1. Stops with a time slot are chained, slot by slot, with **nearest neighbour**.
+  2. "Any time" stops are placed by **cheapest insertion**.
+  3. A **2-opt** pass shortens the tour and rejects any move that would visit a later slot before an earlier one.
+- **No API keys, graceful degradation.**
+  - [Photon](https://photon.komoot.io) suggests addresses as you type.
+  - [Nominatim](https://nominatim.org) geocodes addresses typed by hand. It even resolves streets renamed since 2016.
+  - [OSRM](https://project-osrm.org) provides road travel-time matrices.
+
+  If any of them is down, the app falls back to straight-line estimates or manual ordering. The network is mocked in tests.
+- **Status cascade instead of clicking.** The courier's first tap starts the route, and the last one completes it.
+- **Deliberately boring stack.** Flask, raw SQL, HTMX and Tailwind from a CDN: no build step, no ORM, no SPA. Four people use it for two weeks a year, so operational simplicity was the main requirement.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Phone["📱 Phones (iOS Safari)"]
+        UI["Jinja2 + HTMX<br/>mobile-first pages"]
+    end
+    subgraph Flask["Flask app"]
+        R["routes/*<br/>blueprints per module"]
+        S["services/*<br/>business rules"]
+        O["route_optimizer<br/>(pure functions)"]
+    end
+    DB[("SQLite<br/>single file + hourly backups")]
+    GEO["Photon · Nominatim · OSRM<br/>(OpenStreetMap)"]
+    GM["Google Maps<br/>navigation links"]
+
+    UI -- "HTML / HTMX partials" --> R
+    R --> S --> DB
+    S --> O
+    S -. "geocode, travel times" .-> GEO
+    UI -. "deep links" .-> GM
+```
+
+```mermaid
+erDiagram
+    customers ||--o{ orders : places
+    orders ||--|{ order_bouquets : contains
+    order_bouquets ||--|{ order_items : "made of"
+    tulip_varieties ||--o{ order_items : "priced snapshot"
+    delivery_routes ||--o{ orders : "stops (route_order)"
+    orders ||--o{ payment_log : "paid by"
+```
+
+Order lifecycle: `new → ready` (one tap on the assembly board) `→ delivering` (automatic when the trip starts) `→ delivered` (courier) `→ done`. `cancelled` releases the stock; prepayments are not refunded (a business rule).
+
+## Screenshots
+
+| Address autocomplete | Trip detail | Dashboard |
+|---|---|---|
+| <img src="docs/screenshots/autocomplete.png" width="240"> | <img src="docs/screenshots/route.png" width="240"> | <img src="docs/screenshots/dashboard.png" width="380"> |
+
+*All screenshots use demo data: fictional customers on real Izmail streets.*
+
+## Run it locally
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
+
+# Optional: load ~18 demo orders for 8 March into a separate DB
+DATABASE_PATH=data/demo.db python -m database.demo
+
+DATABASE_PATH=data/demo.db python app.py     # → http://localhost:5000
 ```
-
-Three packages. `requirements.txt` has three lines.
-Your `node_modules` has 47,000 files for a TODO app. Think about that.
-
-### 2. Install and authorise ngrok
 
 ```bash
-ngrok config add-authtoken YOUR_TOKEN
+pytest -q        # 22 tests: optimiser, assembly, editing rules, courier flow
+ruff check .
 ```
 
-This is the most "DevOps" this project gets. Enjoy it.
+| Env variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_PATH` | `data/flower_shop.db` | SQLite file |
+| `SEASON_DATES` | `2027-02-13,2027-02-14,2027-03-07,2027-03-08` | Delivery days shown in the UI |
+| `GEO_CITY` | `Ізмаїл` | City appended when geocoding |
+| `FLASK_DEBUG` | `true` | Debug mode |
 
-### 3. Launch
-
-```bash
-bash start.sh
-```
-
-That's it. The whole deployment pipeline is one bash script.
-Senior engineers with 10 years of experience are currently setting up
-a Helm chart to do the same thing.
-
----
-
-## Daily launch
-
-```bash
-bash start.sh
-```
-
-Expected output:
-
-```
-FlowerShop — starting...
-  tulip_varieties: already seeded
-Starting Flask on port 5000...
-Opening ngrok tunnel...
-
-==============================================
-  FlowerShop is running!
-----------------------------------------------
-  Local:  http://localhost:5000
-  Team:   https://xxxx-xx-xx.ngrok-free.app
-==============================================
-```
-
-Copy the `Team:` URL. Send it to the group chat. Done.
-No Ansible playbook required.
-
----
-
-## Sharing with the team
-
-1. Run `bash start.sh`
-2. Copy the `Team: https://...` URL
-3. Send it to Telegram / Viber
-
-> The URL changes on every restart (free ngrok plan).
-> If your DevOps brain is screaming — this app runs for 6 hours once a year.
-> A static IP would cost more than the tulips.
-
----
-
-## Adding to iPhone home screen
-
-1. Open the link in **Safari**
-2. Tap **Share** → **"Add to Home Screen"**
-3. Tap **"Add"**
-
-Full-screen app. Zero App Store review. Zero React Native. Zero Expo.
-Shipped in 15 seconds.
-
----
-
-## Team roles
-
-| Role | Link | What they do |
-|------|------|-------------|
-| Operator | `/orders/new` | Takes orders from panicking husbands |
-| Assembler | `/orders?status=confirmed` | Wraps tulips at 6am |
-| Courier | `/courier/<route_id>` | Drives around with flowers |
-| Admin | `/` | Watches the numbers go up |
-
-No RBAC. No JWT. No OAuth2. No SSO. There are 4 users. They know each other.
-The "authentication system" is trusting people on a local network.
-Sometimes simple is correct.
-
----
-
-## Backups
-
-SQLite file gets copied hourly to `data/backups/`. 7-day retention.
-Manual backup: copy `data/flower_shop.db` to a USB stick like it's 2003.
-
-A proper backup strategy was considered and rejected on the grounds
-that the entire dataset is about 200 rows.
-
----
-
-## Stopping
-
-`Ctrl+C`.
-
-Not `kubectl delete deployment flowershop --namespace=production`.
-Just `Ctrl+C`.
-
----
+**Deploy:** [`render.yaml`](render.yaml) deploys to Render with a persistent disk for the SQLite file. A gunicorn worker serves the app, and APScheduler backs up the database every hour.
 
 ## Project structure
 
 ```
-app.py              — entry point (also the "infrastructure layer")
-config.py           — 3 lines of config (no YAML, no TOML, no XML)
-database/
-  schema.sql        — the "ORM" (it's just SQL, and it's beautiful)
-  seed.py           — puts tulips in the database
-  db.py             — sqlite3.connect(), nothing more, nothing less
-routes/             — Flask blueprints
-services/           — business logic, separated for people who read books
-templates/          — HTML that actually renders in < 200ms
-static/             — literally nothing interesting
-data/               — the database. one file. 2MB. gitignored.
-docs-ai/            — written for an AI assistant, do not touch
+app.py                  Flask factory, dashboard, backup scheduler
+config.py               Season dates, geo settings
+database/               schema.sql, migrations, seed + demo data
+routes/                 Blueprints: orders, assembly, delivery+courier, inventory, payments, pricing, geo
+services/               Business logic: orders, stock, prices, payments, assembly, routes, geo, optimiser
+templates/              Jinja2 + HTMX, mobile-first
+tests/                  pytest suite (network mocked)
+docs/screenshots/       README images
 ```
 
----
+## License
 
-## Key business rules
-
-| Rule | The human version |
-|------|-----------------|
-| R1 | Price at order time is sacred. Changing prices won't rewrite history. |
-| R2 | Can't sell flowers you don't have. Revolutionary concept. |
-| R3 | No refunds on pre-payments. Read the sign. |
-| R4 | Every payment is logged. No "I paid already" disputes. |
-| R5 | Cancel order → stock comes back. Basic math. |
-| R6 | Can't cancel after courier left. The flowers are in the van. |
-
----
-
-## FAQ
-
-**Q: Why not use Django?**
-A: Because we didn't need an admin panel, an ORM, 47 middleware layers,
-and a migrations folder that predates the project.
-
-**Q: Why SQLite and not PostgreSQL?**
-A: Because we have 4 concurrent users and SQLite handles 100k writes/sec.
-PostgreSQL would be correct. SQLite is more correct.
-
-**Q: Where's the test coverage?**
-A: The test suite is called "March 8th". It ran once. All orders delivered.
-100% pass rate.
-
-**Q: Where's the authentication?**
-A: There isn't any. It's 4 people in the same room. Adding authentication
-would take longer than the entire sales season.
-
-**Q: Is this production-ready?**
-A: It ran in production. It worked. Flowers were delivered. Money was collected.
-Define "production-ready".
-
-**Q: Why not TypeScript/Next.js/Vite?**
-A: The app was built in 2 hours. Your TypeScript config file alone takes
-2 hours to set up.
-
----
-
-## Running locally
-
-```bash
-python app.py        # start dev server
-pytest tests/        # run tests (there are some, we're not savages)
-```
+All rights reserved. The source is published for review.

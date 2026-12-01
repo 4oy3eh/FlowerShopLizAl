@@ -5,6 +5,47 @@ All payments must flow through :func:`record_payment` — never update
 """
 
 
+def payment_status_for(paid: float, total: float) -> str:
+    """Rule P1: derive the payment status from paid amount and order total.
+
+    Amounts are compared to the kopeck to avoid float noise.
+
+    Args:
+        paid: Sum already paid.
+        total: Order total.
+
+    Returns:
+        One of ``'unpaid'``, ``'partial'``, ``'paid'``, ``'overpaid'``.
+    """
+    paid, total = round(paid, 2), round(total, 2)
+    if paid <= 0:
+        return 'unpaid'
+    if paid < total:
+        return 'partial'
+    if paid == total:
+        return 'paid'
+    return 'overpaid'
+
+
+def refresh_payment_status(db, order_id: int) -> None:
+    """Recompute status/overpayment after an order total changed (no commit).
+
+    Args:
+        db: Active SQLite connection.
+        order_id: Primary key of the order.
+    """
+    row = db.execute(
+        'SELECT paid_amount, total_price FROM orders WHERE id = ?', (order_id,)
+    ).fetchone()
+    if row is None:
+        return
+    db.execute(
+        'UPDATE orders SET payment_status = ?, overpayment = ? WHERE id = ?',
+        (payment_status_for(row['paid_amount'], row['total_price']),
+         max(0.0, row['paid_amount'] - row['total_price']), order_id),
+    )
+
+
 def record_payment(
     db,
     order_id: int,
@@ -62,15 +103,7 @@ def record_payment(
     new_paid = order['paid_amount'] + amount
     total = order['total_price']
 
-    # P1: recalculate payment status
-    if new_paid <= 0:
-        status = 'unpaid'
-    elif new_paid < total:
-        status = 'partial'
-    elif new_paid == total:
-        status = 'paid'
-    else:
-        status = 'overpaid'
+    status = payment_status_for(new_paid, total)  # P1
 
     # P3: record overpayment amount
     overpayment = max(0.0, new_paid - total)

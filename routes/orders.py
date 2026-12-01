@@ -19,14 +19,15 @@ import html
 
 from flask import Blueprint, flash, redirect, render_template, request
 
-from config import DELIVERY_DATES, DEFAULT_DELIVERY_DATE, TIME_SLOTS
+from config import DELIVERY_DATES, SEASON_DATES, TIME_SLOTS
+from services.dates import pick_default_date
 from database.db import get_db
 from services.order_service import (
     CANCEL_ALLOWED,
-    STATUS_FLOW,
     advance_status,
     cancel_order,
     create_order,
+    next_action_label,
     update_order,
     update_recipient,
 )
@@ -64,15 +65,6 @@ STATUS_COLORS = {
     'cancelled':  'bg-red-100 text-red-700',
 }
 
-NEXT_STATUS_LABEL = {
-    'new':        'Подтвердить',
-    'confirmed':  'Начать сборку',
-    'assembling': 'Готов',
-    'ready':      'Передать курьеру',
-    'delivering': 'Доставлен',
-    'delivered':  'Завершить',
-}
-
 PAYMENT_LABELS = {
     'unpaid':   'Не оплачен',
     'partial':  'Предоплата',
@@ -100,12 +92,11 @@ def _inject_status_helpers():
     return {
         'STATUS_LABELS':       STATUS_LABELS,
         'STATUS_COLORS':       STATUS_COLORS,
-        'NEXT_STATUS_LABEL':   NEXT_STATUS_LABEL,
+        'next_action_label':   next_action_label,
         'PAYMENT_LABELS':      PAYMENT_LABELS,
         'PAYMENT_COLORS':      PAYMENT_COLORS,
         'PAYMENT_TYPE_LABELS': PAYMENT_TYPE_LABELS,
         'CANCEL_ALLOWED':      CANCEL_ALLOWED,
-        'STATUS_FLOW':         STATUS_FLOW,
     }
 
 
@@ -168,7 +159,7 @@ def new_order():
         'orders/new.html',
         time_slots=TIME_SLOTS,
         delivery_dates=DELIVERY_DATES,
-        default_delivery_date=DEFAULT_DELIVERY_DATE,
+        default_delivery_date=pick_default_date(SEASON_DATES),
         varieties=varieties,
         wrapping=wrapping,
         ribbons=ribbons,
@@ -266,7 +257,9 @@ def create_order_route():
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'delivery_date':    request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip(),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
+        'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
     }
@@ -552,9 +545,15 @@ def update_order_recipient(order_id):
         'recipient_name':   request.form.get('recipient_name', '').strip(),
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'is_pickup':        request.form.get('is_pickup', '0'),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
     }
-    next_url = request.form.get('next') or f'/orders/{order_id}'
+    # The recipients page has no pickup toggle — absent means "unchanged"
+    if 'is_pickup' in request.form:
+        data['is_pickup'] = request.form['is_pickup']
+    next_url = request.form.get('next') or ''
+    if not next_url.startswith('/') or next_url.startswith('//'):
+        next_url = f'/orders/{order_id}'  # only local redirects
     try:
         update_recipient(get_db(), order_id, data)
         flash('Получатель сохранён', 'success')
@@ -873,7 +872,9 @@ def update_order_route(order_id):
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'delivery_date':    request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip(),
+        'delivery_lat':     request.form.get('delivery_lat', ''),
+        'delivery_lng':     request.form.get('delivery_lng', ''),
+        'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
     }

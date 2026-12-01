@@ -42,7 +42,7 @@
     {% endif %}
 
     {% if o['delivery_date'] %}
-      <span>📅 {{ o['delivery_date'].split('-')[2] | int }} марта</span>
+      <span>📅 {{ o['delivery_date']|ru_date }}</span>
     {% endif %}
 
     {% if o['desired_time'] %}

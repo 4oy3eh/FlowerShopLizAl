@@ -2,31 +2,45 @@
 
 Contains two Flask Blueprints:
     ``delivery_bp`` — dispatcher/admin views (``/routes``)
-    ``courier_bp``  — mobile courier view (``/courier``)
+    ``courier_bp``  — mobile courier checklist (``/courier``)
 
 Dispatcher endpoints:
-    GET  /routes/                          — route list + generate form
-    POST /routes/generate                  — create a route for a time slot
-    GET  /routes/<id>                      — route detail / stop list
-    POST /routes/<id>/status               — advance route status
-    GET  /routes/<id>/print/route-sheet    — print route sheet (new tab)
-    GET  /routes/<id>/print/labels         — print delivery labels (new tab)
-    GET  /routes/<id>/print/assembly       — print assembly sheet (new tab)
+    GET  /routes/?date=                     — ready orders to pick + trip list
+    POST /routes/create                     — create a trip from checked orders
+    GET  /routes/<id>                       — trip detail / stop order
+    POST /routes/<id>/start                 — courier left (cascade to orders)
+    POST /routes/<id>/optimize              — recompute stop order
+    POST /routes/<id>/stop/<oid>/move       — manual ↑/↓
+    POST /routes/<id>/stop/<oid>/remove     — take an order off the trip
+    GET  /routes/<id>/print/...             — printable sheets (new tab)
 
 Courier endpoints:
-    GET  /courier/<route_id>                           — mobile route view
-    POST /courier/<route_id>/stop/<order_id>/delivered — mark stop delivered
-    POST /courier/<route_id>/stop/<order_id>/missed    — record failed attempt
+    GET  /courier/<route_id>                           — checklist view
+    POST /courier/<route_id>/stop/<order_id>/delivered — delivered (+ payment)
+    POST /courier/<route_id>/stop/<order_id>/missed    — couldn't reach recipient
     POST /courier/<route_id>/stop/<order_id>/postpone  — defer stop
 """
 
-from flask import Blueprint, flash, redirect, render_template, request
-
+from datetime import datetime
 from urllib.parse import quote as url_quote
 
-from config import DELIVERY_DATES, DEFAULT_DELIVERY_DATE, TIME_SLOTS
+from flask import Blueprint, flash, redirect, render_template, request
+
+from config import DELIVERY_DATES, SEASON_DATES, TIME_SLOTS
 from database.db import get_db
-from services.route_service import generate_google_maps_url, generate_route
+from services.assembly_service import PILE_ANYTIME, pile_for
+from services.dates import pick_default_date
+from services.payment_service import record_payment
+from services.route_service import (
+    complete_if_done,
+    create_route,
+    maps_links,
+    move_stop,
+    navigate_url,
+    optimize_route,
+    remove_from_route,
+    start_route,
+)
 
 delivery_bp = Blueprint('delivery', __name__, url_prefix='/routes')
 
@@ -42,19 +56,6 @@ ROUTE_STATUS_COLORS = {
     'loading':     'bg-amber-100 text-amber-700',
     'in_progress': 'bg-orange-100 text-orange-700',
     'completed':   'bg-green-100 text-green-700',
-}
-
-# Next status in the state machine
-ROUTE_STATUS_FLOW = {
-    'planning':    'loading',
-    'loading':     'in_progress',
-    'in_progress': 'completed',
-}
-
-ROUTE_NEXT_LABEL = {
-    'planning':    'Начать загрузку',
-    'loading':     'Курьер выехал',
-    'in_progress': 'Завершить маршрут',
 }
 
 ORDER_STATUS_LABELS = {
@@ -93,227 +94,201 @@ PAYMENT_COLORS = {
     'overpaid': 'bg-teal-100 text-teal-700',
 }
 
+_HELPERS = {
+    'ROUTE_STATUS_LABELS': ROUTE_STATUS_LABELS,
+    'ROUTE_STATUS_COLORS': ROUTE_STATUS_COLORS,
+    'ORDER_STATUS_LABELS': ORDER_STATUS_LABELS,
+    'ORDER_STATUS_COLORS': ORDER_STATUS_COLORS,
+    'PAYMENT_LABELS':      PAYMENT_LABELS,
+    'PAYMENT_COLORS':      PAYMENT_COLORS,
+    'navigate_url':        navigate_url,
+}
+
 
 @delivery_bp.context_processor
-def _inject_helpers():
-    """Inject route/order/payment display dictionaries into every delivery template."""
-    return {
-        'ROUTE_STATUS_LABELS': ROUTE_STATUS_LABELS,
-        'ROUTE_STATUS_COLORS': ROUTE_STATUS_COLORS,
-        'ROUTE_STATUS_FLOW':   ROUTE_STATUS_FLOW,
-        'ROUTE_NEXT_LABEL':    ROUTE_NEXT_LABEL,
-        'ORDER_STATUS_LABELS': ORDER_STATUS_LABELS,
-        'ORDER_STATUS_COLORS': ORDER_STATUS_COLORS,
-        'PAYMENT_LABELS':      PAYMENT_LABELS,
-        'PAYMENT_COLORS':      PAYMENT_COLORS,
-    }
+def _inject_helpers() -> dict:
+    """Inject route/order/payment display helpers into every delivery template."""
+    return _HELPERS
+
+
+def _max_orders(db) -> int:
+    """Car capacity from ``system_settings`` (default 15)."""
+    row = db.execute(
+        "SELECT value FROM system_settings WHERE key = 'max_bouquets_per_route'"
+    ).fetchone()
+    return int(row['value']) if row else 15
 
 
 # ---------------------------------------------------------------------------
-# GET /routes  — list all routes + generate form
+# GET /routes  — pick ready orders for a new trip + list of trips
 # ---------------------------------------------------------------------------
+
+def _candidate_groups(db, delivery_date: str) -> list[dict]:
+    """Ready, unrouted delivery orders for a date, grouped by promised slot."""
+    rows = db.execute(
+        """SELECT id, order_number, recipient_name, delivery_address,
+                  desired_time, lat
+             FROM orders
+            WHERE order_status = 'ready' AND is_pickup = 0
+              AND route_id IS NULL AND delivery_date = ?
+            ORDER BY id""",
+        (delivery_date,),
+    ).fetchall()
+    groups: dict[str, dict] = {}
+    for row in rows:
+        key, label = pile_for(False, row['desired_time'])
+        groups.setdefault(key, {'key': key, 'label': label, 'orders': []})['orders'].append(row)
+    order = {slot: i for i, slot in enumerate(TIME_SLOTS)}
+    return sorted(groups.values(), key=lambda g: order.get(g['key'], len(TIME_SLOTS)))
+
 
 @delivery_bp.route('/', strict_slashes=False)
-def route_list():
-    """Render the route list page with the "generate new route" form.
-
-    Shows unassigned ready-delivery orders per (date, slot) pair so the
-    dispatcher knows which combinations have orders ready to route.
-    Routes are grouped by delivery_date for display.
+def route_list() -> str:
+    """Render the trip planner for a date and the list of existing trips.
 
     Returns:
         Rendered ``delivery/index.html`` template.
     """
     db = get_db()
-
+    delivery_date = request.args.get('date') or pick_default_date(SEASON_DATES)
     routes = db.execute(
         """SELECT r.*,
                   (SELECT COUNT(*) FROM orders o
                     WHERE o.route_id = r.id
-                      AND o.order_status = 'delivered') AS delivered_count
+                      AND o.order_status IN ('delivered', 'done')) AS delivered_count
              FROM delivery_routes r
-            ORDER BY r.delivery_date DESC, r.route_number"""
+            WHERE r.delivery_date = ?
+            ORDER BY r.route_number""",
+        (delivery_date,),
     ).fetchall()
-
-    # Group routes by delivery_date (dict preserves insertion order in Py 3.7+)
-    routes_by_date: dict = {}
-    for r in routes:
-        key = r['delivery_date'] or r['created_at'][:10]
-        routes_by_date.setdefault(key, []).append(r)
-
-    # Unassigned ready-for-delivery orders per (date, slot) — single query
-    slot_rows = db.execute(
-        """SELECT delivery_date, desired_time, COUNT(*) AS cnt
-             FROM orders
-            WHERE order_status = 'ready'
-              AND is_pickup    = 0
-              AND route_id     IS NULL
-              AND desired_time IS NOT NULL
-            GROUP BY delivery_date, desired_time"""
-    ).fetchall()
-
-    # Build slot_counts_by_date: {date_value: {slot: count}}
-    slot_counts_by_date = {
-        d['value']: {s: 0 for s in TIME_SLOTS}
-        for d in DELIVERY_DATES
-    }
-    for row in slot_rows:
-        d_val = row['delivery_date']
-        slot  = row['desired_time']
-        if d_val in slot_counts_by_date and slot in slot_counts_by_date[d_val]:
-            slot_counts_by_date[d_val][slot] = row['cnt']
-
+    not_assembled = db.execute(
+        """SELECT COUNT(*) FROM orders
+            WHERE delivery_date = ? AND is_pickup = 0
+              AND order_status IN ('new', 'confirmed', 'assembling')""",
+        (delivery_date,),
+    ).fetchone()[0]
     return render_template(
         'delivery/index.html',
-        routes_by_date=routes_by_date,
-        time_slots=TIME_SLOTS,
-        slot_counts_by_date=slot_counts_by_date,
+        routes=routes,
+        groups=_candidate_groups(db, delivery_date),
+        not_assembled=not_assembled,
+        delivery_date=delivery_date,
         delivery_dates=DELIVERY_DATES,
-        default_delivery_date=DEFAULT_DELIVERY_DATE,
+        max_orders=_max_orders(db),
+        anytime_key=PILE_ANYTIME,
     )
 
 
-# ---------------------------------------------------------------------------
-# POST /routes/generate  — create a new route for a time slot
-# ---------------------------------------------------------------------------
-
-@delivery_bp.route('/generate', methods=['POST'])
-def generate_route_view():
-    """Create a new delivery route for the selected time slot.
-
-    Delegates to :func:`services.route_service.generate_route`.  On success
-    redirects to the new route detail page; on failure flashes an error and
-    returns to the route list.
+@delivery_bp.route('/create', methods=['POST'])
+def create_route_view():
+    """Create a trip from the orders the dispatcher checked.
 
     Returns:
-        Redirect to ``/routes/<id>`` on success, or to ``/routes`` on error.
+        Redirect to the new trip, or back to the planner on error.
     """
-    time_slot     = request.form.get('time_slot', '').strip()
-    delivery_date = request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip()
-
-    if not time_slot:
-        flash('Выберите временной слот', 'error')
-        return redirect('/routes')
-    if not delivery_date:
-        flash('Выберите дату доставки', 'error')
-        return redirect('/routes')
-
     db = get_db()
-
-    # Read max_bouquets_per_route from system settings (default 15)
-    row = db.execute(
-        "SELECT value FROM system_settings WHERE key = 'max_bouquets_per_route'"
-    ).fetchone()
-    max_orders = int(row['value']) if row else 15
-
+    date_value = request.form.get('delivery_date', '')
     try:
-        route_id = generate_route(db, time_slot, delivery_date, max_orders)
-        flash('Маршрут сформирован!', 'success')
-        return redirect(f'/routes/{route_id}')
+        order_ids = [int(v) for v in request.form.getlist('order_ids')]
+        route_id = create_route(db, order_ids, _max_orders(db))
     except ValueError as exc:
         flash(str(exc), 'error')
-        return redirect('/routes')
+        return redirect(f'/routes?date={date_value}')
+    unresolved = db.execute(
+        'SELECT COUNT(*) FROM orders WHERE route_id = ? AND lat IS NULL', (route_id,)
+    ).fetchone()[0]
+    if unresolved:
+        flash(f'Маршрут построен. {unresolved} адрес(а) не найдены на карте — '
+              'поставьте их вручную кнопками ↑↓', 'warning')
+    else:
+        flash('Маршрут построен в оптимальном порядке', 'success')
+    return redirect(f'/routes/{route_id}')
 
 
 # ---------------------------------------------------------------------------
-# GET /routes/<id>  — route detail / stop list
+# GET /routes/<id>  — trip detail
 # ---------------------------------------------------------------------------
 
-@delivery_bp.route('/<int:route_id>')
-def route_detail(route_id):
-    """Render the route detail page with its stop list and Google Maps QR code.
-
-    Args:
-        route_id: Primary key of the delivery route.
-
-    Returns:
-        Rendered ``delivery/detail.html`` template, or a redirect to
-        ``/routes`` if the route is not found.
-    """
-    db = get_db()
-
-    route = db.execute(
-        'SELECT * FROM delivery_routes WHERE id = ?', (route_id,)
-    ).fetchone()
-
-    if route is None:
-        flash('Маршрут не найден', 'error')
-        return redirect('/routes')
-
-    stops = db.execute(
+def _route_stops(db, route_id: int) -> list:
+    """All stops of a trip with display fields, in visiting order."""
+    return db.execute(
         """SELECT o.id, o.order_number, o.route_order,
                   o.recipient_name, o.recipient_phone,
-                  o.delivery_address, o.desired_time,
+                  o.delivery_address, o.desired_time, o.lat, o.lng,
                   o.order_status, o.payment_status,
-                  o.total_price, o.paid_amount,
-                  o.has_note, o.note_text,
-                  w.name AS wrapping_name
+                  o.total_price, o.paid_amount, o.has_note, o.notes
              FROM orders o
-             LEFT JOIN wrapping_options w ON o.wrapping_id = w.id
             WHERE o.route_id = ?
             ORDER BY o.route_order""",
         (route_id,),
     ).fetchall()
 
-    maps_url = route['google_maps_url'] or ''
-    qr_url = (
-        'https://api.qrserver.com/v1/create-qr-code/'
-        f'?size=200x200&data={url_quote(maps_url, safe="")}'
-        if maps_url else ''
-    )
 
-    return render_template(
-        'delivery/detail.html',
-        route=route,
-        stops=stops,
-        qr_url=qr_url,
-    )
+def _qr_url(link: str, size: int = 200) -> str:
+    """QR image URL that encodes a Google Maps link (for printing)."""
+    return ('https://api.qrserver.com/v1/create-qr-code/'
+            f'?size={size}x{size}&data={url_quote(link, safe="")}')
 
 
-# ---------------------------------------------------------------------------
-# POST /routes/<id>/status  — advance route to next status
-# ---------------------------------------------------------------------------
-
-@delivery_bp.route('/<int:route_id>/status', methods=['POST'])
-def advance_route_status(route_id):
-    """Advance a route to the next status and record transition timestamps.
-
-    Records ``actual_start`` when moving to ``in_progress`` and
-    ``actual_end`` when completing the route.
+@delivery_bp.route('/<int:route_id>')
+def route_detail(route_id: int):
+    """Render a trip with its stops, navigation links and dispatcher actions.
 
     Args:
         route_id: Primary key of the delivery route.
 
     Returns:
-        Redirect to the route detail page.
+        Rendered ``delivery/detail.html`` or a redirect if not found.
     """
     db = get_db()
-
-    route = db.execute(
-        'SELECT status FROM delivery_routes WHERE id = ?', (route_id,)
-    ).fetchone()
-
+    route = db.execute('SELECT * FROM delivery_routes WHERE id = ?', (route_id,)).fetchone()
     if route is None:
         flash('Маршрут не найден', 'error')
         return redirect('/routes')
-
-    nxt = ROUTE_STATUS_FLOW.get(route['status'])
-    if nxt is None:
-        flash('Маршрут уже завершён', 'error')
-        return redirect(f'/routes/{route_id}')
-
-    # Record timestamps at key transitions
-    extra = ''
-    if nxt == 'in_progress':
-        extra = ", actual_start = datetime('now')"
-    elif nxt == 'completed':
-        extra = ", actual_end = datetime('now')"
-
-    db.execute(
-        f"UPDATE delivery_routes SET status = ?{extra} WHERE id = ?",
-        (nxt, route_id),
+    links = maps_links(db, route_id)
+    return render_template(
+        'delivery/detail.html',
+        route=route,
+        stops=_route_stops(db, route_id),
+        links=links,
+        qr_url=_qr_url(links[0]) if links else '',
     )
-    db.commit()
+
+
+@delivery_bp.route('/<int:route_id>/start', methods=['POST'])
+def start_route_view(route_id: int):
+    """Mark the courier as departed: all ready stops become ``delivering``."""
+    start_route(get_db(), route_id)
+    return redirect(f'/routes/{route_id}')
+
+
+@delivery_bp.route('/<int:route_id>/optimize', methods=['POST'])
+def optimize_route_view(route_id: int):
+    """Recompute the stop order (e.g. after fixing an address)."""
+    result = optimize_route(get_db(), route_id)
+    if result['source'] == 'straight-line':
+        flash('Сервис дорог недоступен — порядок посчитан по прямой', 'warning')
+    else:
+        flash('Порядок пересчитан', 'success')
+    return redirect(f'/routes/{route_id}')
+
+
+@delivery_bp.route('/<int:route_id>/stop/<int:order_id>/move', methods=['POST'])
+def move_stop_view(route_id: int, order_id: int):
+    """Move a stop one position up (``dir=-1``) or down (``dir=1``)."""
+    direction = -1 if request.form.get('dir') == '-1' else 1
+    try:
+        move_stop(get_db(), route_id, order_id, direction)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    return redirect(f'/routes/{route_id}#stop-{order_id}')
+
+
+@delivery_bp.route('/<int:route_id>/stop/<int:order_id>/remove', methods=['POST'])
+def remove_stop_view(route_id: int, order_id: int):
+    """Take an order off this trip (it returns to the planner as ready)."""
+    remove_from_route(get_db(), order_id)
+    flash('Заказ убран из маршрута', 'warning')
     return redirect(f'/routes/{route_id}')
 
 
@@ -384,13 +359,9 @@ def print_route_sheet(route_id):
     if route is None:
         return 'Маршрут не найден', 404
 
-    stops    = _fetch_stops_full(db, route_id)
-    maps_url = route['google_maps_url'] or ''
-    qr_url   = (
-        'https://api.qrserver.com/v1/create-qr-code/'
-        f'?size=220x220&data={url_quote(maps_url, safe="")}'
-        if maps_url else ''
-    )
+    stops = _fetch_stops_full(db, route_id)
+    links = maps_links(db, route_id)
+    qr_url = _qr_url(links[0], 220) if links else ''
     return render_template('print/route_sheet.html', route=route, stops=stops, qr_url=qr_url)
 
 
@@ -475,195 +446,157 @@ def print_assembly_sheet(route_id):
 
 # ===========================================================================
 # Courier Blueprint  —  /courier/<route_id>
-# Mobile view for the delivery driver; HTMX inline stop updates.
+# Mobile checklist for the driver.  Every tap re-renders the whole list so
+# the "next stop" highlight and progress always stay correct.
 # ===========================================================================
 
 courier_bp = Blueprint('courier', __name__, url_prefix='/courier')
 
-_STOP_SQL = """
-    SELECT o.id, o.order_number, o.route_order,
-           o.recipient_name, o.recipient_phone,
-           o.delivery_address, o.desired_time,
-           o.order_status, o.payment_status,
-           o.total_price, o.paid_amount,
-           o.has_note, o.notes,
-           w.name AS wrapping_name,
-           r.name AS ribbon_name
-      FROM orders o
-      LEFT JOIN wrapping_options w ON o.wrapping_id     = w.id
-      JOIN  ribbon_colors r        ON o.ribbon_color_id = r.id
-"""
+
+@courier_bp.context_processor
+def _inject_courier_helpers() -> dict:
+    """Courier templates share the dispatcher display helpers."""
+    return _HELPERS
 
 
-def _get_stop(db, order_id: int):
-    """Fetch a single stop row with wrapping/ribbon names for the courier view.
+def _courier_context(db, route_id: int) -> dict | None:
+    """Collect everything the courier checklist needs.
 
-    Args:
-        db: Active SQLite connection.
-        order_id: Primary key of the order (stop).
+    Pending stops come first in visiting order; finished ones sink to the
+    bottom.  The first pending stop is the "next" one.
 
     Returns:
-        ``sqlite3.Row`` for the stop, or ``None`` if not found.
+        Template context dict, or ``None`` if the route does not exist.
     """
-    return db.execute(_STOP_SQL + ' WHERE o.id = ?', (order_id,)).fetchone()
+    route = db.execute('SELECT * FROM delivery_routes WHERE id = ?', (route_id,)).fetchone()
+    if route is None:
+        return None
+    stops = _route_stops(db, route_id)
+    pending = [s for s in stops if s['order_status'] in ('ready', 'delivering')]
+    finished = [s for s in stops if s['order_status'] not in ('ready', 'delivering')]
+    return {
+        'route': route,
+        'route_id': route_id,
+        'pending': pending,
+        'finished': finished,
+        'next_id': pending[0]['id'] if pending else None,
+        'total': len(stops),
+        'delivered_count': len(finished),
+        'links': maps_links(db, route_id),
+    }
 
 
-def _get_stops(db, route_id: int):
-    """Fetch all stops for a route ordered by position (courier view).
+def _render_body(db, route_id: int, error: str | None = None) -> str:
+    """Render the HTMX-swappable checklist body (with an optional error)."""
+    return render_template('courier/_body.html', error=error,
+                           **_courier_context(db, route_id))
+
+
+def _stop_in_route(db, route_id: int, order_id: int) -> bool:
+    """Guard: the order must belong to this route."""
+    return db.execute(
+        'SELECT 1 FROM orders WHERE id = ? AND route_id = ?', (order_id, route_id)
+    ).fetchone() is not None
+
+
+@courier_bp.route('/<int:route_id>')
+def courier_view(route_id: int):
+    """Render the courier checklist for a trip.
 
     Args:
-        db: Active SQLite connection.
         route_id: Primary key of the delivery route.
 
     Returns:
-        List of ``sqlite3.Row`` objects ordered by ``route_order``.
+        Rendered ``courier/route.html`` or a redirect if not found.
     """
-    return db.execute(
-        _STOP_SQL + ' WHERE o.route_id = ? ORDER BY o.route_order',
-        (route_id,)
+    db = get_db()
+    context = _courier_context(db, route_id)
+    if context is None:
+        flash('Маршрут не найден', 'error')
+        return redirect('/routes')
+    context['sibling_routes'] = db.execute(
+        'SELECT id, route_number FROM delivery_routes WHERE delivery_date = ? ORDER BY route_number',
+        (context['route']['delivery_date'],),
     ).fetchall()
+    return render_template('courier/route.html', **context)
+
+
+def _record_cash(db, order_id: int) -> None:
+    """Record the payment the courier collected, if any was entered."""
+    try:
+        amount = float((request.form.get('amount') or '0').replace(',', '.'))
+    except ValueError:
+        raise ValueError('Неверная сумма') from None
+    if amount > 0:
+        payment_type = request.form.get('payment_type', 'cash')
+        record_payment(db, order_id, amount, payment_type, received_by='курьер')
+
+
+@courier_bp.route('/<int:route_id>/stop/<int:order_id>/delivered', methods=['POST'])
+def courier_delivered(route_id: int, order_id: int) -> str:
+    """HTMX: mark a stop delivered, recording the collected payment.
+
+    The first courier tap also starts the route (orders → ``delivering``);
+    the last one completes it.  Returns the re-rendered checklist body.
+    """
+    db = get_db()
+    if not _stop_in_route(db, route_id, order_id):
+        return _render_body(db, route_id)
+    start_route(db, route_id)
+    try:
+        _record_cash(db, order_id)
+    except ValueError as exc:
+        return _render_body(db, route_id, str(exc))
+    db.execute(
+        """UPDATE orders SET order_status = 'delivered', updated_at = datetime('now')
+            WHERE id = ?""",
+        (order_id,),
+    )
+    db.commit()
+    complete_if_done(db, route_id)
+    return _render_body(db, route_id)
 
 
 def _append_note(db, order_id: int, marker: str) -> None:
-    """Append a time-stamped marker to ``orders.notes`` without overwriting.
-
-    Entries are separated by ``' | '``.  Does not commit.
-
-    Args:
-        db: Active SQLite connection.
-        order_id: Primary key of the order to annotate.
-        marker: Short label prepended to the current time (e.g.
-            ``'Не дозвонился'`` → ``'Не дозвонился 14:32'``).
-    """
-    from datetime import datetime
+    """Append a time-stamped marker to ``orders.notes`` (no commit)."""
     entry = f'{marker} {datetime.now().strftime("%H:%M")}'
     db.execute(
         """UPDATE orders
-              SET notes      = CASE
-                                 WHEN notes IS NULL OR notes = '' THEN ?
-                                 ELSE notes || ' | ' || ?
-                               END,
+              SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ?
+                               ELSE notes || ' | ' || ? END,
                   updated_at = datetime('now')
             WHERE id = ?""",
         (entry, entry, order_id),
     )
 
 
-# ---------------------------------------------------------------------------
-# GET /courier/<route_id>  — courier mobile view
-# ---------------------------------------------------------------------------
+def _mark(route_id: int, order_id: int, marker: str) -> str:
+    """Shared handler for "missed" / "postpone" taps.
 
-@courier_bp.route('/<int:route_id>')
-def courier_view(route_id):
-    """Render the courier mobile view for a route.
-
-    Args:
-        route_id: Primary key of the delivery route.
-
-    Returns:
-        Rendered ``courier/route.html`` template, or a redirect to
-        ``/routes`` if the route is not found.
-    """
-    db    = get_db()
-    route = db.execute(
-        'SELECT * FROM delivery_routes WHERE id = ?', (route_id,)
-    ).fetchone()
-    if route is None:
-        flash('Маршрут не найден', 'error')
-        return redirect('/routes')
-
-    stops           = _get_stops(db, route_id)
-    delivered_count = sum(1 for s in stops if s['order_status'] == 'delivered')
-
-    # Other routes on the same delivery date — used for in-day navigation
-    sibling_routes = db.execute(
-        """SELECT id, route_number FROM delivery_routes
-            WHERE delivery_date = ?
-            ORDER BY route_number""",
-        (route['delivery_date'],),
-    ).fetchall() if route['delivery_date'] else []
-
-    return render_template(
-        'courier/route.html',
-        route=route,
-        stops=stops,
-        route_id=route_id,
-        delivered_count=delivered_count,
-        sibling_routes=sibling_routes,
-    )
-
-
-# ---------------------------------------------------------------------------
-# POST /courier/<route_id>/stop/<order_id>/delivered
-# ---------------------------------------------------------------------------
-
-@courier_bp.route('/<int:route_id>/stop/<int:order_id>/delivered', methods=['POST'])
-def courier_delivered(route_id, order_id):
-    """HTMX: mark a stop as delivered and return the updated stop partial.
-
-    Args:
-        route_id: Primary key of the delivery route.
-        order_id: Primary key of the order (stop).
-
-    Returns:
-        Rendered ``courier/_stop.html`` partial.
+    The stop is moved to the end of the queue so the courier continues with
+    the next address and comes back to it later.
     """
     db = get_db()
-    db.execute(
-        """UPDATE orders
-              SET order_status = 'delivered',
-                  updated_at   = datetime('now')
-            WHERE id = ?""",
-        (order_id,),
-    )
-    db.commit()
-    stop = _get_stop(db, order_id)
-    return render_template('courier/_stop.html', stop=stop, route_id=route_id)
+    if _stop_in_route(db, route_id, order_id):
+        start_route(db, route_id)
+        _append_note(db, order_id, marker)
+        db.execute(
+            """UPDATE orders
+                  SET route_order = (SELECT MAX(route_order) + 1 FROM orders WHERE route_id = ?)
+                WHERE id = ?""",
+            (route_id, order_id),
+        )
+        db.commit()
+    return _render_body(db, route_id)
 
-
-# ---------------------------------------------------------------------------
-# POST /courier/<route_id>/stop/<order_id>/missed  — couldn't reach recipient
-# ---------------------------------------------------------------------------
 
 @courier_bp.route('/<int:route_id>/stop/<int:order_id>/missed', methods=['POST'])
-def courier_missed(route_id, order_id):
-    """HTMX: record a failed delivery attempt and return the stop partial.
+def courier_missed(route_id: int, order_id: int) -> str:
+    """HTMX: record a failed attempt to reach the recipient."""
+    return _mark(route_id, order_id, 'Не дозвонился')
 
-    Appends a time-stamped "Не дозвонился" note to ``orders.notes``.
-
-    Args:
-        route_id: Primary key of the delivery route.
-        order_id: Primary key of the order (stop).
-
-    Returns:
-        Rendered ``courier/_stop.html`` partial.
-    """
-    db = get_db()
-    _append_note(db, order_id, 'Не дозвонился')
-    db.commit()
-    stop = _get_stop(db, order_id)
-    return render_template('courier/_stop.html', stop=stop, route_id=route_id)
-
-
-# ---------------------------------------------------------------------------
-# POST /courier/<route_id>/stop/<order_id>/postpone  — defer stop
-# ---------------------------------------------------------------------------
 
 @courier_bp.route('/<int:route_id>/stop/<int:order_id>/postpone', methods=['POST'])
-def courier_postpone(route_id, order_id):
-    """HTMX: defer a delivery stop and return the updated stop partial.
-
-    Appends a time-stamped "Перенос" note to ``orders.notes``.
-
-    Args:
-        route_id: Primary key of the delivery route.
-        order_id: Primary key of the order (stop).
-
-    Returns:
-        Rendered ``courier/_stop.html`` partial.
-    """
-    db = get_db()
-    _append_note(db, order_id, 'Перенос')
-    db.commit()
-    stop = _get_stop(db, order_id)
-    return render_template('courier/_stop.html', stop=stop, route_id=route_id)
+def courier_postpone(route_id: int, order_id: int) -> str:
+    """HTMX: defer a stop (stays pending, note is logged)."""
+    return _mark(route_id, order_id, 'Перенос')

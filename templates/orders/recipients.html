@@ -41,7 +41,7 @@
   </p>
   <p class="text-xs text-gray-400 mb-4">
     {% if o['is_pickup'] %}🏪 Самовывоз{% else %}🚚 Доставка{% endif %}
-    &nbsp;·&nbsp;📅 {{ o['delivery_date'].split('-')[2] | int }} марта
+    &nbsp;·&nbsp;📅 {{ o['delivery_date']|ru_date }}
     {% if o['desired_time'] %}&nbsp;⏰ {{ o['desired_time'] }}{% endif %}
   </p>
 
@@ -71,11 +71,15 @@
     {% if not o['is_pickup'] %}
     <div class="mb-3">
       <label class="block text-xs text-gray-500 mb-1">Адрес доставки</label>
-      <textarea name="delivery_address" rows="2"
-                placeholder="Улица, дом, кв."
+      <div>
+<textarea name="delivery_address" data-geo autocomplete="off" data-geo-picked="{{ o['delivery_address'] if o['lat'] is not none else '' }}" rows="2"
+                placeholder="Начните вводить улицу — выберите из списка, затем кв./подъезд"
                 class="w-full rounded-xl border border-gray-200 text-base px-3 py-2.5
                        bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-pink-400
                        resize-none">{{ o['delivery_address'] or '' }}</textarea>
+<input type="hidden" name="delivery_lat" data-geo-lat value="{{ o['lat'] if o['lat'] is not none else '' }}">
+<input type="hidden" name="delivery_lng" data-geo-lng value="{{ o['lng'] if o['lng'] is not none else '' }}">
+</div>
     </div>
     {% endif %}
 

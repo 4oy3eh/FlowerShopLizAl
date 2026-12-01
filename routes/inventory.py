@@ -10,7 +10,7 @@ Endpoints:
     POST /inventory/varieties/<id>/update  — save variety changes
 """
 
-from flask import Blueprint, abort, make_response, render_template, request, redirect, url_for
+from flask import Blueprint, abort, make_response, render_template, request, url_for
 
 from config import DELIVERY_DATES, TIME_SLOTS
 from database.db import get_db
@@ -45,9 +45,11 @@ def _get_variety_or_404(variety_id: int):
 
 
 def _reserved_qty(variety_id: int) -> int:
-    """Count stems currently reserved in active orders.
+    """Count stems taken out of stock by orders.
 
-    Active means any status that is neither ``'cancelled'`` nor ``'done'``.
+    Every non-cancelled order counts — including ``'done'`` ones, whose
+    flowers are gone for good.  (Bug from the field: excluding ``'done'``
+    made sold stems reappear as available after any stock edit.)
 
     Args:
         variety_id: Primary key in ``tulip_varieties``.
@@ -60,7 +62,7 @@ def _reserved_qty(variety_id: int) -> int:
              FROM order_items oi
              JOIN orders o ON o.id = oi.order_id
             WHERE oi.variety_id = ?
-              AND o.order_status NOT IN ('cancelled', 'done')""",
+              AND o.order_status != 'cancelled'""",
         (variety_id,),
     ).fetchone()
     return row[0]
