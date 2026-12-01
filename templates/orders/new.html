@@ -184,7 +184,7 @@
       {# ---- Delivery date ---- #}
       <div class="mb-5">
         <label class="block text-sm font-semibold text-gray-700 mb-1.5">
-          Дата доставки &mdash; <span class="font-normal text-gray-500">Марта</span>
+          Дата доставки
         </label>
         <div class="flex gap-1.5">
           {% for d in delivery_dates %}
@@ -1189,7 +1189,7 @@ function buildSummary() {
       isPickup
         ? ['Получение', '🏪 Самовывоз']
         : ['Адрес',     `📍 ${address || '(не указан)'}`],
-      deliveryDateLbl ? ['Дата', `📅 ${deliveryDateLbl} Марта`] : null,
+      deliveryDateLbl ? ['Дата', `📅 ${deliveryDateLbl}`] : null,
       time ? ['Время', `⏰ ${time}`] : null,
     ]) +
     summaryCard('Заказчик', [

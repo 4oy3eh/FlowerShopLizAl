@@ -41,7 +41,7 @@
   </p>
   <p class="text-xs text-gray-400 mb-4">
     {% if o['is_pickup'] %}🏪 Самовывоз{% else %}🚚 Доставка{% endif %}
-    &nbsp;·&nbsp;📅 {{ o['delivery_date'].split('-')[2] | int }} марта
+    &nbsp;·&nbsp;📅 {{ o['delivery_date']|ru_date }}
     {% if o['desired_time'] %}&nbsp;⏰ {{ o['desired_time'] }}{% endif %}
   </p>
 

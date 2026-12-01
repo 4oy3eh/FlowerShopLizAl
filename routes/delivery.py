@@ -24,7 +24,8 @@ from flask import Blueprint, flash, redirect, render_template, request
 
 from urllib.parse import quote as url_quote
 
-from config import DELIVERY_DATES, DEFAULT_DELIVERY_DATE, TIME_SLOTS
+from config import DELIVERY_DATES, SEASON_DATES, TIME_SLOTS
+from services.dates import pick_default_date
 from database.db import get_db
 from services.route_service import generate_google_maps_url, generate_route
 
@@ -169,7 +170,7 @@ def route_list():
         time_slots=TIME_SLOTS,
         slot_counts_by_date=slot_counts_by_date,
         delivery_dates=DELIVERY_DATES,
-        default_delivery_date=DEFAULT_DELIVERY_DATE,
+        default_delivery_date=pick_default_date(SEASON_DATES),
     )
 
 
@@ -189,7 +190,7 @@ def generate_route_view():
         Redirect to ``/routes/<id>`` on success, or to ``/routes`` on error.
     """
     time_slot     = request.form.get('time_slot', '').strip()
-    delivery_date = request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip()
+    delivery_date = request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip()
 
     if not time_slot:
         flash('Выберите временной слот', 'error')

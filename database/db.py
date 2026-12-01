@@ -16,7 +16,6 @@ import sqlite3
 
 from flask import g, current_app
 
-from config import DEFAULT_DELIVERY_DATE
 
 
 def get_db() -> sqlite3.Connection:
@@ -90,7 +89,7 @@ def run_migrations() -> None:
     if 'delivery_date' not in orders_cols:
         db.execute(
             f"ALTER TABLE orders "
-            f"ADD COLUMN delivery_date TEXT NOT NULL DEFAULT '{DEFAULT_DELIVERY_DATE}'"
+            "ADD COLUMN delivery_date TEXT NOT NULL DEFAULT '2025-03-08'"
         )
 
     # --- delivery_routes.delivery_date ---

@@ -15,7 +15,7 @@
         </div>
         {% if route['delivery_date'] %}
         <div class="text-2xl font-black text-pink-600 leading-none">
-          {{ route['delivery_date'].split('-')[2] | int }} МАРТА
+          {{ route['delivery_date']|ru_date|upper }}
         </div>
         {% endif %}
         <h1 class="text-3xl font-black text-gray-900 leading-none mt-0.5">

@@ -19,7 +19,8 @@ import html
 
 from flask import Blueprint, flash, redirect, render_template, request
 
-from config import DELIVERY_DATES, DEFAULT_DELIVERY_DATE, TIME_SLOTS
+from config import DELIVERY_DATES, SEASON_DATES, TIME_SLOTS
+from services.dates import pick_default_date
 from database.db import get_db
 from services.order_service import (
     CANCEL_ALLOWED,
@@ -168,7 +169,7 @@ def new_order():
         'orders/new.html',
         time_slots=TIME_SLOTS,
         delivery_dates=DELIVERY_DATES,
-        default_delivery_date=DEFAULT_DELIVERY_DATE,
+        default_delivery_date=pick_default_date(SEASON_DATES),
         varieties=varieties,
         wrapping=wrapping,
         ribbons=ribbons,
@@ -266,7 +267,7 @@ def create_order_route():
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'delivery_date':    request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip(),
+        'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
     }
@@ -873,7 +874,7 @@ def update_order_route(order_id):
         'recipient_phone':  request.form.get('recipient_phone', '').strip(),
         'is_pickup':        request.form.get('is_pickup', '0'),
         'delivery_address': request.form.get('delivery_address', '').strip(),
-        'delivery_date':    request.form.get('delivery_date', DEFAULT_DELIVERY_DATE).strip(),
+        'delivery_date':    request.form.get('delivery_date', pick_default_date(SEASON_DATES)).strip(),
         'desired_time':     request.form.get('desired_time', '').strip(),
         'bouquets':         bouquets,
     }

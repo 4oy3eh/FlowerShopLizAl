@@ -135,7 +135,7 @@
       {% for d in reserved_by_date %}
       <div class="flex items-center justify-between px-4 py-3
                   border-b border-gray-50 last:border-0">
-        <span class="text-sm font-medium text-gray-700">{{ d.label }} марта</span>
+        <span class="text-sm font-medium text-gray-700">{{ d.value|ru_date }}</span>
         <span class="text-base font-bold text-gray-900">{{ d.stems }} шт.</span>
       </div>
       {% endfor %}

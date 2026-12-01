@@ -9,7 +9,8 @@ user-readable message on any rule violation.
 import re
 from datetime import datetime
 
-from config import DEFAULT_DELIVERY_DATE
+from config import SEASON_DATES
+from services.dates import pick_default_date
 from services.price_service import snapshot_all_bouquets, snapshot_prices
 from services.stock_service import check_availability, reserve, release
 
@@ -280,7 +281,7 @@ def create_order(db, data: dict) -> int:
                 recipient_phone,
                 delivery_address,
                 1 if is_pickup else 0,
-                data.get('delivery_date') or DEFAULT_DELIVERY_DATE,
+                data.get('delivery_date') or pick_default_date(SEASON_DATES),
                 data.get('desired_time') or None,
                 1 if first['has_note'] else 0,
                 first['note_text'],
@@ -530,7 +531,7 @@ def update_order(db, order_id: int, data: dict) -> None:
         recipient_phone = ''
 
     delivery_address = (data.get('delivery_address') or '').strip() or None
-    delivery_date = (data.get('delivery_date') or DEFAULT_DELIVERY_DATE).strip()
+    delivery_date = (data.get('delivery_date') or pick_default_date(SEASON_DATES)).strip()
     desired_time = (data.get('desired_time') or '').strip() or None
 
     # ── Customer — update if new phone supplied ──────────────────────────

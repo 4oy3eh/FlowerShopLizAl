@@ -19,6 +19,7 @@ from flask import Flask, render_template
 
 from config import DELIVERY_DATES
 from database.db import close_db, get_db, init_db, run_migrations
+from services.dates import ru_date
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +131,7 @@ def create_app() -> Flask:
     """
     app = Flask(__name__)
     app.config.from_object('config')
+    app.add_template_filter(ru_date, 'ru_date')
 
     # Ensure data/ directory exists before connecting
     os.makedirs(os.path.dirname(app.config['DATABASE']), exist_ok=True)

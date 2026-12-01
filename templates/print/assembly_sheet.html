@@ -139,14 +139,14 @@
 
   {# Header #}
   <div class="block-label">Сборочный лист · Маршрут {{ route['route_number'] }}
-    {%- if route['delivery_date'] %} · {{ route['delivery_date'].split('-')[2] | int }} марта{% endif %}
+    {%- if route['delivery_date'] %} · {{ route['delivery_date']|ru_date }}{% endif %}
   </div>
   <div class="block-order-num">#{{ order['order_number'] }}</div>
   <div class="block-recipient">→ {{ order['recipient_name'] }}</div>
   <div class="block-meta">
     <span class="route-badge">Стоп {{ order['route_order'] }}</span>
     {% if route['delivery_date'] %}
-    <span class="route-badge">📅 {{ route['delivery_date'].split('-')[2] | int }} марта</span>
+    <span class="route-badge">📅 {{ route['delivery_date']|ru_date }}</span>
     {% endif %}
     {% if order['desired_time'] %}
     <span class="route-badge">⏰ {{ order['desired_time'] }}</span>

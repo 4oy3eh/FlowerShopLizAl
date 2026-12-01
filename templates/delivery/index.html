@@ -18,7 +18,7 @@
       {# Date picker #}
       <div>
         <label class="block text-xs text-gray-500 mb-1.5 font-medium">
-          Дата доставки — Марта
+          Дата доставки
         </label>
         <div class="flex gap-1.5">
           {% for d in delivery_dates %}
@@ -76,7 +76,7 @@
 
     {# Date heading #}
     <h2 class="text-xs font-semibold text-gray-400 uppercase tracking-wide px-1">
-      {{ date_key.split('-')[2] | int }} марта
+      {{ date_key|ru_date }}
     </h2>
 
     {% for r in date_routes %}
