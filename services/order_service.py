@@ -424,7 +424,10 @@ def create_order(db, data: dict) -> int:
         )
         order_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
 
-        year = datetime.now().year
+        # Season year comes from the delivery date: December orders for
+        # 14 February belong to next year's season.
+        delivery_date = data.get('delivery_date') or pick_default_date(SEASON_DATES)
+        year = delivery_date[:4] if delivery_date[:4].isdigit() else datetime.now().year
         order_number = f'{year}-{order_id:04d}'
         db.execute(
             'UPDATE orders SET order_number = ? WHERE id = ?',

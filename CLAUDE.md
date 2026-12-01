@@ -1,7 +1,7 @@
 # 🌷 FlowerShop — Система управления сезонной продажей цветов
 
 Веб-приложение для управления заказами, складом, маршрутами курьера и финансами.
-Сезонная продажа тюльпанов к 8 марта в г. Измаил (Украина).
+Сезонная продажа тюльпанов к 14 февраля и 8 марта в г. Измаил (Украина).
 
 ## Quick Reference
 - **Stack**: Python 3.11+ / Flask / SQLite / HTMX / TailwindCSS (CDN)
@@ -24,15 +24,19 @@
   /delivery.py          # Маршруты курьера
   /payments.py          # Оплата и финансы
   /pricing.py           # Динамическое ценообразование
-  /api.py               # JSON endpoints для HTMX
+  /assembly.py          # Сборка партиями (одна кнопка «Собран»)
+  /geo.py               # Автодополнение адресов (JSON)
 /services/
   /order_service.py     # Бизнес-логика заказов
   /stock_service.py     # Резервирование, проверка остатков
-  /route_service.py     # Формирование маршрутов, Google Maps URL
+  /route_service.py     # Маршруты: создание, порядок, каскад статусов, Google Maps
+  /route_optimizer.py   # Чистый алгоритм порядка объезда (TSP с учётом слотов)
+  /geo_service.py       # Photon / Nominatim / OSRM, офлайн-фоллбек
+  /assembly_service.py  # Доска сборки: стопки, сводка стеблей
+  /dates.py             # Даты сезона, русские подписи
   /payment_service.py   # Расчёт оплат, статусы
   /price_service.py     # Фиксация и изменение цен
 /templates/             # Jinja2 + HTMX, mobile-first
-/static/                # CSS, minimal JS
 /docs-ai/               # Архитектура, бизнес-правила, схема БД
 /tests/
 /data/                  # SQLite file, backups (gitignored)
