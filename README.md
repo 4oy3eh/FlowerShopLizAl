@@ -2,7 +2,7 @@
 
 **A mobile-first operations app for a seasonal flower business: orders, stock, bouquet assembly, optimised courier routes and payments, used in production by a 4-person team.**
 
-[![CI](https://github.com/4oy3eh/FlowerShopLizAl/actions/workflows/ci.yml/badge.svg)](https://github.com/4oy3eh/FlowerShopLizAl/actions/workflows/ci.yml)
+[![CI](https://github.com/4oy3eh/flower-shop-ops/actions/workflows/ci.yml/badge.svg)](https://github.com/4oy3eh/flower-shop-ops/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![Flask](https://img.shields.io/badge/Flask-3-000000?logo=flask)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite)

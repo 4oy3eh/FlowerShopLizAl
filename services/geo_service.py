@@ -25,7 +25,7 @@ from config import GEO_BBOX, GEO_CENTER, GEO_CITY
 
 log = logging.getLogger(__name__)
 
-USER_AGENT = 'FlowerShopLizAl/1.0 (+https://github.com/4oy3eh/FlowerShopLizAl)'
+USER_AGENT = 'flower-shop-ops/1.0 (+https://github.com/4oy3eh/flower-shop-ops)'
 PHOTON_URL = 'https://photon.komoot.io/api/'
 NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search'
 OSRM_URL = 'https://router.project-osrm.org/table/v1/driving/'
